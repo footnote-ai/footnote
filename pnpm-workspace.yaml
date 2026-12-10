@@ -110,5 +110,5 @@ catalog:
     vite: ^8.3.4
     winston: ^3.19.0
     winston-daily-rotate-file: ^5.0.0
-    ws: ^8.22.0
+    ws: ^8.23.0
     zod: ^4.6.5
