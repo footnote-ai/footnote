@@ -9,6 +9,7 @@
 import { Suspense, lazy, useEffect } from 'react';
 import { Routes, Route } from 'react-router-dom';
 import PublicHomePage from '@pages/PublicHomePage';
+import PrivacyPage from '@pages/PrivacyPage';
 import PublicPageLayout from '@components/PublicPageLayout';
 
 const NotFound = (): JSX.Element => (
@@ -115,6 +116,7 @@ const App = (): JSX.Element => {
             </a>
             <Routes>
                 <Route path="/" element={<PublicHomePage />} />
+                <Route path="/privacy" element={<PrivacyPage />} />
                 <Route
                     path="/chat"
                     element={
