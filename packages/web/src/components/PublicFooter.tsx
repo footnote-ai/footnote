@@ -29,8 +29,9 @@ const PublicFooter = ({ homepage = false }: PublicFooterProps): JSX.Element => (
                 <a href="/wiki/philosophy/#licensing-and-its-tension">
                     {homepage ? 'Licensing' : 'Licenses'}
                 </a>
+                <a href="/privacy">Privacy</a>
                 <a href="/wiki/security/">
-                    {homepage ? 'Privacy' : 'Security & privacy'}
+                    {homepage ? 'Security' : 'Security & privacy'}
                 </a>
             </nav>
         </div>

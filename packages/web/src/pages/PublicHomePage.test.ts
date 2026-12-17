@@ -127,11 +127,13 @@ test('public footer points at canonical security and dual-license documentation'
         source,
         /href="\/wiki\/philosophy\/#licensing-and-its-tension">\s*\{homepage \? 'Licensing'/
     );
-    assert.match(source, /homepage \? 'Privacy' : 'Security & privacy'/);
+    assert.match(source, /href="\/privacy">Privacy<\/a>/);
+    assert.match(source, /href="\/wiki\/security\/">/);
+    assert.match(source, /homepage \? 'Security' : 'Security & privacy'/);
     assert.doesNotMatch(source, /href="\/wiki\/philosophy\/">Privacy</);
     assert.match(
         securitySource,
-        /security\*\*, \*\*privacy\*\*, or \*\*ethical-safety\*\* issue/
+        /security or privacy vulnerability, or a safety problem/
     );
     assert.match(philosophySource, /MIT and Hippocratic License terms/);
 });
