@@ -95,6 +95,7 @@ opencode.json
 .footnote-dev/
 
 # Playwright output checks
+/output/playwright/
 /playwright-report/
 /test-results/
 /blob-report/
