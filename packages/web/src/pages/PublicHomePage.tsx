@@ -203,6 +203,15 @@ const PublicHomePage = (): JSX.Element => {
                                     <PublicContextNotice variant="announcement" />
                                 </div>
                             )}
+                            <div className="public-home__example-note">
+                                <span className="public-home__example-label">
+                                    Prepared example
+                                </span>
+                                <p className="public-home__example-details">
+                                    A full response trace isn't available for
+                                    this example.
+                                </p>
+                            </div>
                             <ResponseCarousel
                                 items={landingScenarios}
                                 ariaLabel="Pre-prepared answers"

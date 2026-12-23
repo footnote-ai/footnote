@@ -266,6 +266,28 @@
     box-shadow: var(--fn-shadow-soft);
 }
 
+.public-home__example-note {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.75rem;
+    align-items: baseline;
+    margin: 0.1rem 0.75rem 0.65rem;
+}
+
+.public-home__example-label {
+    color: var(--public-ink);
+    font-family: var(--fn-font-mono);
+    font-size: 0.78rem;
+    font-weight: 600;
+}
+
+.public-home__example-details {
+    margin: 0;
+    color: var(--public-muted);
+    font-size: 0.84rem;
+    line-height: 1.4;
+}
+
 .public-home__context-notice {
     margin-bottom: 2rem;
     border-left: 0.25rem solid var(--fn-link);
