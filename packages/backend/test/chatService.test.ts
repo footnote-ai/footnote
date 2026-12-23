@@ -2138,16 +2138,19 @@ test('runChatMessagesWithOutcome adds a backend repo-explainer response hint', a
         },
     });
 
+    const repoExplanationGeneration: TestChatGeneration = {
+        reasoningEffort: 'low',
+        verbosity: 'medium',
+        search: {
+            query: 'Footnote architecture overview',
+            contextSize: 'medium',
+            intent: 'repo_explainer',
+            repoHints: ['architecture'],
+        },
+    };
     const chatOutcome = await chatService.runChatMessagesWithOutcome(
         createTestChatMessagesInput('Explain Footnote architecture.', {
-            generation: createTestSearchGeneration({
-                reasoningEffort: 'low',
-                verbosity: 'medium',
-                query: 'Footnote architecture overview',
-                contextSize: 'medium',
-                intent: 'repo_explainer',
-                repoHints: ['architecture'],
-            }),
+            generation: repoExplanationGeneration,
         })
     );
     assertMessageOutcome(chatOutcome);
@@ -2587,11 +2590,10 @@ test('runChatMessagesWithOutcome fails open when review output is invalid', asyn
         },
     });
 
-    const response = await chatService.runChatMessagesWithOutcome(
-        createTestChatMessagesInput('Summarize this.', {
-            generation: TEST_REVIEW_GENERATION,
-        })
-    );
+    const chatInput = createTestChatMessagesInput('Summarize this.', {
+        generation: TEST_REVIEW_GENERATION,
+    });
+    const response = await chatService.runChatMessagesWithOutcome(chatInput);
     assertMessageOutcome(response);
 
     assert.equal(response.message, 'draft that should still be returned');
