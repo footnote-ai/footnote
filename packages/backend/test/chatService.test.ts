@@ -104,8 +104,8 @@ const createTestSearchGeneration = (input: {
     query: string;
     contextSize: TestChatSearch['contextSize'];
     intent: TestChatSearch['intent'];
-    repoHints?: string[];
-    topicHints?: string[];
+    repoHints?: TestChatSearch['repoHints'];
+    topicHints?: TestChatSearch['topicHints'];
 }): TestChatGeneration => ({
     reasoningEffort: input.reasoningEffort,
     verbosity: input.verbosity,
@@ -2895,11 +2895,9 @@ test('runChatMessagesWithOutcome reserves Balanced recovery capacity without rai
         },
     });
 
-    const chatOutcome = await chatService.runChatMessagesWithOutcome({
-        ...TEST_CHAT_CONTEXT,
-        messages: [{ role: 'user', content: 'Summarize this.' }],
-        conversationSnapshot: 'Summarize this.',
-    });
+    const chatOutcome = await chatService.runChatMessagesWithOutcome(
+        createTestChatMessagesInput('Summarize this.')
+    );
     assertMessageOutcome(chatOutcome);
 
     assert.equal(capturedMaxIterations, 1);
@@ -2956,11 +2954,9 @@ test('runChatMessagesWithOutcome forwards profile-owned review prompt config and
         },
     });
 
-    const chatOutcome = await chatService.runChatMessagesWithOutcome({
-        ...TEST_CHAT_CONTEXT,
-        messages: [{ role: 'user', content: 'Summarize this.' }],
-        conversationSnapshot: 'Summarize this.',
-    });
+    const chatOutcome = await chatService.runChatMessagesWithOutcome(
+        createTestChatMessagesInput('Summarize this.')
+    );
     assertMessageOutcome(chatOutcome);
 
     assert.equal(typeof capturedReviewDecisionPrompt, 'string');
@@ -3232,11 +3228,9 @@ test('runChatMessagesWithOutcome executes fast workflow mode as minimal workflow
         },
     });
 
-    const response = await chatService.runChatMessagesWithOutcome({
-        ...TEST_CHAT_CONTEXT,
-        messages: [{ role: 'user', content: 'Summarize this.' }],
-        conversationSnapshot: 'Summarize this.',
-    });
+    const response = await chatService.runChatMessagesWithOutcome(
+        createTestChatMessagesInput('Summarize this.')
+    );
     assertMessageOutcome(response);
 
     assert.equal(response.message, 'reviewed response');
@@ -3313,11 +3307,9 @@ test('runChatMessagesWithOutcome handles surfaced no-generation reasons without 
                 }) satisfies RunBoundedReviewWorkflowResult,
         });
 
-        const response = await chatService.runChatMessagesWithOutcome({
-            ...TEST_CHAT_CONTEXT,
-            messages: [{ role: 'user', content: 'Summarize this.' }],
-            conversationSnapshot: 'Summarize this.',
-        });
+        const response = await chatService.runChatMessagesWithOutcome(
+            createTestChatMessagesInput('Summarize this.')
+        );
         assertMessageOutcome(response);
 
         assert.equal(generationCalls, 0);
@@ -3500,11 +3492,9 @@ test('runChatMessagesWithOutcome handles internal no-generation reasons with fal
                 }) satisfies RunBoundedReviewWorkflowResult,
         });
 
-        const response = await chatService.runChatMessagesWithOutcome({
-            ...TEST_CHAT_CONTEXT,
-            messages: [{ role: 'user', content: 'Summarize this.' }],
-            conversationSnapshot: 'Summarize this.',
-        });
+        const response = await chatService.runChatMessagesWithOutcome(
+            createTestChatMessagesInput('Summarize this.')
+        );
         assertMessageOutcome(response);
 
         const tokenBudgetExhausted =
@@ -3594,11 +3584,9 @@ test('fallback routing exhaustion returns a no-generation response', async () =>
             }) satisfies RunBoundedReviewWorkflowResult,
     });
 
-    const response = await chatService.runChatMessagesWithOutcome({
-        ...TEST_CHAT_CONTEXT,
-        messages: [{ role: 'user', content: 'Summarize this.' }],
-        conversationSnapshot: 'Summarize this.',
-    });
+    const response = await chatService.runChatMessagesWithOutcome(
+        createTestChatMessagesInput('Summarize this.')
+    );
     assertMessageOutcome(response);
 
     assert.equal(generationCalls, 1);
