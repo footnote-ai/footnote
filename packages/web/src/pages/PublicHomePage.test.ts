@@ -281,6 +281,11 @@ test('homepage projects prepared metadata through the canonical footnote', async
         readFile(`${webSourceDirectory}styles/public-home.css`, 'utf8'),
     ]);
 
+    assert.match(pageSource, /Prepared example/);
+    assert.match(
+        pageSource,
+        /This example uses a saved answer, so there's\s*no live trace to inspect\./
+    );
     assert.match(pageSource, /<CanonicalResponseFootnote/);
     assert.match(
         pageSource,
