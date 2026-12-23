@@ -38,12 +38,13 @@ configuration test confirms that default; enabling it requires an explicit
 provider. A failed or unavailable lookup is reported as such and does not block
 chat.
 
-The 13-question offline evaluation checks that expected documents and
-categories appear in the curated manifest. It also runs a synthetic
-retriever: its documents contain only file paths, and deterministic fake
-embeddings rank the expected path first. That exercises the retrieval
-interface, but it does not read or index the actual document contents or
-verify that those files are selected from the allowlist.
+The 13-question offline evaluation has two checks. One confirms that each
+case's expected paths appear in the curated manifest and that those entries
+cover the expected categories. The other calls the retriever with synthetic
+documents whose content is each manifest path; deterministic fake embeddings
+put the first expected path first. This exercises the retrieval interface,
+but not whether the production resolver reads the actual files or selects
+them from the allowlist.
 
 Separate routing tests check how an explicit `repo_explainer` intent maps to
 Footnote's repository. Neither test establishes that a live planner will
