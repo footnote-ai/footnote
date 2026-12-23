@@ -175,6 +175,10 @@ type ProcessorPrivateAccess = {
         directReply: boolean,
         recoveredImageContext: unknown
     ) => Promise<void>;
+    getDiscordAttachmentNotice: (
+        message: unknown,
+        chatResponse: unknown
+    ) => string | null;
     checkRateLimits: (message: unknown) => Promise<{
         allowed: boolean;
         error?: string;
@@ -1156,6 +1160,128 @@ test('buildChatRequestFromMessage forwards attachments for backend context integ
             contentType: 'application/pdf',
         },
     ]);
+});
+
+test('processMessage sends an explicit notice for unread Discord attachments', async () => {
+    const processor = createProcessor();
+    const processorAccess = processor as unknown as ProcessorPrivateAccess;
+    const originalChatViaApi = botApi.chatViaApi;
+    const originalSendMessage = ResponseHandler.prototype.sendMessage;
+    const originalStartTyping = ResponseHandler.prototype.startTyping;
+    const originalStopTyping = ResponseHandler.prototype.stopTyping;
+    const attachmentUrl =
+        'https://cdn.discordapp.com/attachments/123/457/clip.mp4';
+    const sentMessages: string[] = [];
+
+    processorAccess.checkRateLimits = async () => ({ allowed: true });
+    processorAccess.buildChatRequestFromMessage = async () => ({
+        request: {
+            surface: 'discord',
+            trigger: { kind: 'direct', messageId: 'message-attach-status' },
+            latestUserInput: 'What is happening in this clip?',
+            conversation: [],
+            capabilities: {
+                canReact: true,
+                canGenerateImages: true,
+                canUseTts: true,
+            },
+        },
+        recoveredImageContext: null,
+    });
+    processorAccess.executeChatAction = async () => undefined;
+    const discordAttachment = {
+        name: 'clip.mp4',
+        url: attachmentUrl,
+        contentType: 'video/mp4',
+    };
+    const responseMetadata = {
+        ...createMetadata(),
+        citations: [
+            {
+                title: 'Discord attachment 1 (not read)',
+                url: attachmentUrl,
+                snippet: 'Could not read: Video attachments are unsupported.',
+            },
+            {
+                title: 'Discord attachment 2 (not read)',
+                url: 'https://cdn.discordapp.com/attachments/123/999/other.mp4',
+                snippet:
+                    'Could not read: The text attachment could not be downloaded.',
+            },
+        ],
+    };
+    (botApi as { chatViaApi: typeof botApi.chatViaApi }).chatViaApi =
+        (async () => ({
+            action: 'message',
+            message: 'I can help with the supported text files.',
+            modality: 'text',
+            metadata: responseMetadata,
+        })) as typeof botApi.chatViaApi;
+    ResponseHandler.prototype.sendMessage = (async (content: string) => {
+        sentMessages.push(content);
+        return { id: 'sent-attachment-note' } as never;
+    }) as typeof ResponseHandler.prototype.sendMessage;
+    ResponseHandler.prototype.startTyping = async () => undefined;
+    ResponseHandler.prototype.stopTyping = () => undefined;
+
+    const message = {
+        id: 'message-attach-status',
+        content: 'What is happening in this clip?',
+        author: { id: 'user-1', username: 'Jordan' },
+        channel: { id: 'channel-1' },
+        channelId: 'channel-1',
+        guildId: 'guild-1',
+        attachments: {
+            size: 1,
+            map: (callback: (attachment: unknown) => unknown) => [
+                callback(discordAttachment),
+            ],
+            values: () => [discordAttachment],
+        },
+    } as never;
+
+    try {
+        await processor.processMessage(message, true, 'direct mention');
+    } finally {
+        (botApi as { chatViaApi: typeof botApi.chatViaApi }).chatViaApi =
+            originalChatViaApi;
+        ResponseHandler.prototype.sendMessage = originalSendMessage;
+        ResponseHandler.prototype.startTyping = originalStartTyping;
+        ResponseHandler.prototype.stopTyping = originalStopTyping;
+    }
+
+    assert.deepEqual(sentMessages, [
+        'Attachment note: Discord attachment 1 could not be read: Video attachments are unsupported. Readable formats are UTF-8 .txt, .md/.markdown, .csv/.tsv, .json/.jsonl/.ndjson, .yaml/.yml, .toml, .ini/.conf, .log, and .xml; limits are 64 KiB per file, five text files, and 128 KiB combined.',
+    ]);
+});
+
+test('getDiscordAttachmentNotice names unsupported video without response metadata', () => {
+    const processor = createProcessor();
+    const processorAccess = processor as unknown as ProcessorPrivateAccess;
+    const notice = processorAccess.getDiscordAttachmentNotice(
+        {
+            attachments: {
+                map: (callback: (attachment: unknown) => unknown) => [
+                    callback({
+                        name: 'clip.mp4',
+                        url: 'https://cdn.discordapp.com/attachments/123/457/clip.mp4',
+                        contentType: 'video/mp4',
+                    }),
+                ],
+                values: () => [
+                    {
+                        name: 'clip.mp4',
+                        url: 'https://cdn.discordapp.com/attachments/123/457/clip.mp4',
+                        contentType: 'video/mp4',
+                    },
+                ],
+            },
+        },
+        { action: 'ignore', metadata: null }
+    );
+
+    assert.match(notice ?? '', /Video attachments are unsupported/u);
+    assert.match(notice ?? '', /64 KiB per file/u);
 });
 
 test('buildChatRequestFromMessage sends raw conversation without bot-side identity guard', async () => {

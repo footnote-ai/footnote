@@ -539,9 +539,98 @@ export class MessageProcessor {
                 directReply,
                 chatContext.recoveredImageContext
             );
+            const attachmentNotice = this.getDiscordAttachmentNotice(
+                message,
+                chatResponse
+            );
+            if (attachmentNotice) {
+                try {
+                    await responseHandler.sendMessage(attachmentNotice);
+                } catch (error) {
+                    logger.warn(
+                        `Failed to send Discord attachment status for message ${message.id}.`,
+                        {
+                            error:
+                                error instanceof Error
+                                    ? error.message
+                                    : String(error),
+                        }
+                    );
+                }
+            }
         } finally {
             responseHandler.stopTyping();
         }
+    }
+
+    /**
+     * Builds a deterministic user-facing notice from backend-owned attachment status citations.
+     * Only citations for URLs attached to the triggering Discord message are surfaced here.
+     */
+    private getDiscordAttachmentNotice(
+        message: Message,
+        chatResponse: DiscordChatApiResponse
+    ): string | null {
+        const metadataValue = (chatResponse as { metadata?: unknown }).metadata;
+        const attachmentUrls = new Set(
+            message.attachments.map((attachment) => attachment.url)
+        );
+        const unreadAttachments =
+            hasResponseMetadata(metadataValue) &&
+            Array.isArray(metadataValue.citations)
+                ? metadataValue.citations.filter(
+                      (citation) =>
+                          attachmentUrls.has(citation.url) &&
+                          /^Discord attachment \d+ \(not read\)$/u.test(
+                              citation.title
+                          ) &&
+                          citation.snippet?.startsWith('Could not read:')
+                  )
+                : [];
+        const unreadUrls = new Set(
+            unreadAttachments.map((citation) => citation.url)
+        );
+        const notices = unreadAttachments.map((citation) => {
+            const reason = citation.snippet
+                ?.slice('Could not read:'.length)
+                .trim();
+            return `${citation.title.replace(' (not read)', '')} could not be read: ${reason ?? 'the file scan failed.'}`;
+        });
+
+        // Keep the video acknowledgement deterministic even when the backend
+        // chooses an action without response metadata (for example, ignore).
+        Array.from(message.attachments.values()).forEach(
+            (attachment, index) => {
+                const extension = attachment.name
+                    ?.trim()
+                    .toLowerCase()
+                    .split('.')
+                    .at(-1);
+                const isVideo =
+                    attachment.contentType
+                        ?.toLowerCase()
+                        .startsWith('video/') ||
+                    [
+                        'avi',
+                        'm4v',
+                        'mkv',
+                        'mov',
+                        'mp4',
+                        'mpeg',
+                        'mpg',
+                        'webm',
+                        'wmv',
+                    ].includes(extension ?? '');
+                if (isVideo && !unreadUrls.has(attachment.url)) {
+                    notices.push(
+                        `Discord attachment ${index + 1} could not be read: Video attachments are unsupported.`
+                    );
+                }
+            }
+        );
+        if (notices.length === 0) return null;
+
+        return `Attachment note: ${notices.join(' ')} Readable formats are UTF-8 .txt, .md/.markdown, .csv/.tsv, .json/.jsonl/.ndjson, .yaml/.yml, .toml, .ini/.conf, .log, and .xml; limits are 64 KiB per file, five text files, and 128 KiB combined.`;
     }
 
     /**

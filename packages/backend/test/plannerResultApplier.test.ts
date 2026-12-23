@@ -406,6 +406,7 @@ test('PlannerResultApplier auto-adds reverse image context-step request when att
     const fileScanRequest = output.contextStepRequests?.find(
         (request) => request.integrationName === 'file_scan'
     );
+    assert.equal(fileScanRequest?.input?.surface, 'discord');
     assert.deepEqual(fileScanRequest?.input?.imageContextScope, {
         surface: 'discord',
         sessionId: 'discord-session-a',
