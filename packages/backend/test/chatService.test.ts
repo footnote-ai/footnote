@@ -809,14 +809,13 @@ test('createChatService preserves the caller-requested model when the runtime om
         },
     });
 
-    assertMessageOutcome(
-        await chatService.runChatMessagesWithOutcome({
-            contextEnvelope: TEST_CONTEXT_ENVELOPE,
-            messages: [{ role: 'user', content: 'What changed?' }],
-            conversationSnapshot: 'What changed?',
-            model: 'gpt-5.1',
-        })
-    );
+    const chatOutcome = await chatService.runChatMessagesWithOutcome({
+        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        messages: [{ role: 'user', content: 'What changed?' }],
+        conversationSnapshot: 'What changed?',
+        model: 'gpt-5.1',
+    });
+    assertMessageOutcome(chatOutcome);
 
     assert.equal(capturedRuntimeContextModelVersion, 'gpt-5.1');
     assert.ok(usageRecords.length >= 1);
@@ -984,13 +983,12 @@ test('runChatMessagesWithOutcome preserves runtime-reported model in workflow ge
             }) as RunBoundedReviewWorkflowResult,
     });
 
-    assertMessageOutcome(
-        await chatService.runChatMessagesWithOutcome({
-            contextEnvelope: TEST_CONTEXT_ENVELOPE,
-            messages: [{ role: 'user', content: 'What changed?' }],
-            conversationSnapshot: 'What changed?',
-        })
-    );
+    const chatOutcome = await chatService.runChatMessagesWithOutcome({
+        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        messages: [{ role: 'user', content: 'What changed?' }],
+        conversationSnapshot: 'What changed?',
+    });
+    assertMessageOutcome(chatOutcome);
 
     assert.equal(
         capturedRuntimeContextModelVersion,
@@ -1049,17 +1047,16 @@ test('runChatMessagesWithOutcome passes planner temperament into response metada
         recordUsage: () => undefined,
     });
 
-    assertMessageOutcome(
-        await chatService.runChatMessagesWithOutcome({
-            contextEnvelope: TEST_CONTEXT_ENVELOPE,
-            messages: [{ role: 'user', content: 'What changed?' }],
-            conversationSnapshot: 'What changed?',
-            plannerTemperament: {
-                tightness: 4,
-                attribution: 3,
-            },
-        })
-    );
+    const chatOutcome = await chatService.runChatMessagesWithOutcome({
+        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        messages: [{ role: 'user', content: 'What changed?' }],
+        conversationSnapshot: 'What changed?',
+        plannerTemperament: {
+            tightness: 4,
+            attribution: 3,
+        },
+    });
+    assertMessageOutcome(chatOutcome);
 
     assert.deepEqual(capturedPlannerTemperament, {
         tightness: 4,
@@ -1153,17 +1150,16 @@ test('runChatMessagesWithOutcome derives finalTemperament and assess TRACE diver
             }) as RunBoundedReviewWorkflowResult,
     });
 
-    assertMessageOutcome(
-        await chatService.runChatMessagesWithOutcome({
-            contextEnvelope: TEST_CONTEXT_ENVELOPE,
-            messages: [{ role: 'user', content: 'What changed?' }],
-            conversationSnapshot: 'What changed?',
-            plannerTemperament: {
-                tightness: 2,
-                attribution: 2,
-            },
-        })
-    );
+    const chatOutcome = await chatService.runChatMessagesWithOutcome({
+        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        messages: [{ role: 'user', content: 'What changed?' }],
+        conversationSnapshot: 'What changed?',
+        plannerTemperament: {
+            tightness: 2,
+            attribution: 2,
+        },
+    });
+    assertMessageOutcome(chatOutcome);
 
     assert.deepEqual(capturedFinalTemperament, {
         tightness: 5,
@@ -1228,16 +1224,15 @@ test('runChatMessagesWithOutcome omits assess TRACE divergence reason when final
             }) as RunBoundedReviewWorkflowResult,
     });
 
-    assertMessageOutcome(
-        await chatService.runChatMessagesWithOutcome({
-            contextEnvelope: TEST_CONTEXT_ENVELOPE,
-            messages: [{ role: 'user', content: 'What changed?' }],
-            conversationSnapshot: 'What changed?',
-            plannerTemperament: {
-                tightness: 4,
-            },
-        })
-    );
+    const chatOutcome = await chatService.runChatMessagesWithOutcome({
+        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        messages: [{ role: 'user', content: 'What changed?' }],
+        conversationSnapshot: 'What changed?',
+        plannerTemperament: {
+            tightness: 4,
+        },
+    });
+    assertMessageOutcome(chatOutcome);
 
     assert.equal(capturedReasonCode, undefined);
 });
@@ -1330,18 +1325,17 @@ test('runChatMessagesWithOutcome preserves planner temperament for context-step 
             }) as RunBoundedReviewWorkflowResult,
     });
 
-    assertMessageOutcome(
-        await chatService.runChatMessagesWithOutcome({
-            contextEnvelope: TEST_CONTEXT_ENVELOPE,
-            messages: [{ role: 'user', content: 'Weather in Springfield' }],
-            conversationSnapshot: 'Weather in Springfield',
-            plannerTemperament: {
-                tightness: 5,
-                attribution: 4,
-                caution: 4,
-            },
-        })
-    );
+    const chatOutcome = await chatService.runChatMessagesWithOutcome({
+        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        messages: [{ role: 'user', content: 'Weather in Springfield' }],
+        conversationSnapshot: 'Weather in Springfield',
+        plannerTemperament: {
+            tightness: 5,
+            attribution: 4,
+            caution: 4,
+        },
+    });
+    assertMessageOutcome(chatOutcome);
 
     assert.deepEqual(capturedPlannerTemperament, {
         tightness: 5,
@@ -1549,28 +1543,27 @@ test('runChatMessagesWithOutcome passes structured retrieval facts into response
         recordUsage: () => undefined,
     });
 
-    assertMessageOutcome(
-        await chatService.runChatMessagesWithOutcome({
-            contextEnvelope: TEST_CONTEXT_ENVELOPE,
-            messages: [{ role: 'user', content: 'What changed today?' }],
-            conversationSnapshot: 'What changed today?',
-            provider: 'openai',
-            capabilities: {
-                canUseSearch: true,
+    const chatOutcome = await chatService.runChatMessagesWithOutcome({
+        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        messages: [{ role: 'user', content: 'What changed today?' }],
+        conversationSnapshot: 'What changed today?',
+        provider: 'openai',
+        capabilities: {
+            canUseSearch: true,
+        },
+        generation: {
+            reasoningEffort: 'medium',
+            verbosity: 'medium',
+            search: {
+                query: 'latest OpenAI policy update',
+                contextSize: 'low',
+                intent: 'current_facts',
+                repoHints: [],
+                topicHints: ['policy', 'openai'],
             },
-            generation: {
-                reasoningEffort: 'medium',
-                verbosity: 'medium',
-                search: {
-                    query: 'latest OpenAI policy update',
-                    contextSize: 'low',
-                    intent: 'current_facts',
-                    repoHints: [],
-                    topicHints: ['policy', 'openai'],
-                },
-            },
-        })
-    );
+        },
+    });
+    assertMessageOutcome(chatOutcome);
 
     assert.deepEqual(capturedRetrieval, {
         requested: true,
@@ -1642,13 +1635,12 @@ test('runChatMessagesWithOutcome reports context-step evidence as retrieval used
             }) satisfies RunBoundedReviewWorkflowResult,
     });
 
-    assertMessageOutcome(
-        await chatService.runChatMessagesWithOutcome({
-            contextEnvelope: TEST_CONTEXT_ENVELOPE,
-            messages: [{ role: 'user', content: 'What changed in PR #528?' }],
-            conversationSnapshot: 'What changed in PR #528?',
-        })
-    );
+    const chatOutcome = await chatService.runChatMessagesWithOutcome({
+        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        messages: [{ role: 'user', content: 'What changed in PR #528?' }],
+        conversationSnapshot: 'What changed in PR #528?',
+    });
+    assertMessageOutcome(chatOutcome);
 
     assert.deepEqual(capturedRetrieval, {
         requested: true,
@@ -1681,17 +1673,16 @@ test('runChatMessagesWithOutcome passes non-retrieval facts for plain VoltAgent-
         recordUsage: () => undefined,
     });
 
-    assertMessageOutcome(
-        await chatService.runChatMessagesWithOutcome({
-            contextEnvelope: TEST_CONTEXT_ENVELOPE,
-            messages: [{ role: 'user', content: 'Give me a quick summary.' }],
-            conversationSnapshot: 'Give me a quick summary.',
-            generation: {
-                reasoningEffort: 'low',
-                verbosity: 'low',
-            },
-        })
-    );
+    const chatOutcome = await chatService.runChatMessagesWithOutcome({
+        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        messages: [{ role: 'user', content: 'Give me a quick summary.' }],
+        conversationSnapshot: 'Give me a quick summary.',
+        generation: {
+            reasoningEffort: 'low',
+            verbosity: 'low',
+        },
+    });
+    assertMessageOutcome(chatOutcome);
 
     assert.deepEqual(capturedRetrieval, {
         requested: false,
@@ -1716,45 +1707,44 @@ test('runChatMessagesWithOutcome forwards execution context into metadata runtim
         recordUsage: () => undefined,
     });
 
-    assertMessageOutcome(
-        await chatService.runChatMessagesWithOutcome({
-            contextEnvelope: TEST_CONTEXT_ENVELOPE,
-            messages: [{ role: 'user', content: 'What changed?' }],
-            conversationSnapshot: 'What changed?',
-            executionContext: {
-                planner: {
-                    status: 'executed',
-                    purpose: 'chat_orchestrator_action_selection',
-                    contractType: 'structured',
-                    applyOutcome: 'applied',
-                    mattered: true,
-                    matteredControlIds: ['provider_preference'],
-                    profileId: 'openai-text-fast',
-                    provider: 'openai',
-                    model: 'gpt-5-nano',
-                },
-                evaluator: {
-                    status: 'executed',
-                    outcome: {
-                        authorityLevel: 'observe',
-                        mode: 'observe_only',
-                        provenance: 'Inferred',
-                        safetyDecision: {
-                            action: 'allow',
-                            safetyTier: 'Low',
-                            ruleId: null,
-                        },
+    const chatOutcome = await chatService.runChatMessagesWithOutcome({
+        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        messages: [{ role: 'user', content: 'What changed?' }],
+        conversationSnapshot: 'What changed?',
+        executionContext: {
+            planner: {
+                status: 'executed',
+                purpose: 'chat_orchestrator_action_selection',
+                contractType: 'structured',
+                applyOutcome: 'applied',
+                mattered: true,
+                matteredControlIds: ['provider_preference'],
+                profileId: 'openai-text-fast',
+                provider: 'openai',
+                model: 'gpt-5-nano',
+            },
+            evaluator: {
+                status: 'executed',
+                outcome: {
+                    authorityLevel: 'observe',
+                    mode: 'observe_only',
+                    provenance: 'Inferred',
+                    safetyDecision: {
+                        action: 'allow',
+                        safetyTier: 'Low',
+                        ruleId: null,
                     },
                 },
-                generation: {
-                    status: 'executed',
-                    profileId: 'openai-text-medium',
-                    provider: 'openai',
-                    model: 'gpt-5-mini',
-                },
             },
-        })
-    );
+            generation: {
+                status: 'executed',
+                profileId: 'openai-text-medium',
+                provider: 'openai',
+                model: 'gpt-5-mini',
+            },
+        },
+    });
+    assertMessageOutcome(chatOutcome);
 
     assert.deepEqual(capturedExecutionContext?.planner, {
         status: 'executed',
@@ -1896,22 +1886,21 @@ test('runChatMessagesWithOutcome marks tool execution as executed when retrieval
         recordUsage: () => undefined,
     });
 
-    assertMessageOutcome(
-        await chatService.runChatMessagesWithOutcome({
-            contextEnvelope: TEST_CONTEXT_ENVELOPE,
-            messages: [{ role: 'user', content: 'Search this.' }],
-            conversationSnapshot: 'Search this.',
-            generation: {
-                reasoningEffort: 'low',
-                verbosity: 'low',
-                search: {
-                    query: 'latest updates',
-                    contextSize: 'low',
-                    intent: 'current_facts',
-                },
+    const chatOutcome = await chatService.runChatMessagesWithOutcome({
+        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        messages: [{ role: 'user', content: 'Search this.' }],
+        conversationSnapshot: 'Search this.',
+        generation: {
+            reasoningEffort: 'low',
+            verbosity: 'low',
+            search: {
+                query: 'latest updates',
+                contextSize: 'low',
+                intent: 'current_facts',
             },
-        })
-    );
+        },
+    });
+    assertMessageOutcome(chatOutcome);
 
     assert.deepEqual(capturedExecutionContext?.tool, {
         toolName: 'web_search',
@@ -1936,27 +1925,24 @@ test('runChatMessagesWithOutcome preserves non-search tool execution context whe
         recordUsage: () => undefined,
     });
 
-    assertMessageOutcome(
-        await chatService.runChatMessagesWithOutcome({
-            contextEnvelope: TEST_CONTEXT_ENVELOPE,
-            messages: [
-                { role: 'user', content: 'Weather at these coordinates.' },
-            ],
-            conversationSnapshot: 'Weather at these coordinates.',
-            executionContext: {
-                tool: {
-                    toolName: 'weather_forecast',
-                    status: 'executed',
-                    durationMs: 12,
-                },
-            },
-            toolRequest: {
+    const chatOutcome = await chatService.runChatMessagesWithOutcome({
+        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        messages: [{ role: 'user', content: 'Weather at these coordinates.' }],
+        conversationSnapshot: 'Weather at these coordinates.',
+        executionContext: {
+            tool: {
                 toolName: 'weather_forecast',
-                requested: true,
-                eligible: true,
+                status: 'executed',
+                durationMs: 12,
             },
-        })
-    );
+        },
+        toolRequest: {
+            toolName: 'weather_forecast',
+            requested: true,
+            eligible: true,
+        },
+    });
+    assertMessageOutcome(chatOutcome);
 
     assert.deepEqual(capturedExecutionContext?.tool, {
         toolName: 'weather_forecast',
@@ -1990,26 +1976,25 @@ test('runChatMessagesWithOutcome preserves explicit failed web_search tool conte
         recordUsage: () => undefined,
     });
 
-    assertMessageOutcome(
-        await chatService.runChatMessagesWithOutcome({
-            contextEnvelope: TEST_CONTEXT_ENVELOPE,
-            messages: [{ role: 'user', content: 'Search this.' }],
-            conversationSnapshot: 'Search this.',
-            executionContext: {
-                tool: {
-                    toolName: 'web_search',
-                    status: 'failed',
-                    reasonCode: 'tool_execution_error',
-                },
-            },
-            toolRequest: {
+    const chatOutcome = await chatService.runChatMessagesWithOutcome({
+        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        messages: [{ role: 'user', content: 'Search this.' }],
+        conversationSnapshot: 'Search this.',
+        executionContext: {
+            tool: {
                 toolName: 'web_search',
-                requested: false,
-                eligible: false,
-                reasonCode: 'tool_not_requested',
+                status: 'failed',
+                reasonCode: 'tool_execution_error',
             },
-        })
-    );
+        },
+        toolRequest: {
+            toolName: 'web_search',
+            requested: false,
+            eligible: false,
+            reasonCode: 'tool_not_requested',
+        },
+    });
+    assertMessageOutcome(chatOutcome);
 
     assert.deepEqual(capturedExecutionContext?.tool, {
         toolName: 'web_search',
@@ -2033,14 +2018,13 @@ test('runChatMessagesWithOutcome forwards total orchestration duration when prov
         recordUsage: () => undefined,
     });
 
-    assertMessageOutcome(
-        await chatService.runChatMessagesWithOutcome({
-            contextEnvelope: TEST_CONTEXT_ENVELOPE,
-            messages: [{ role: 'user', content: 'What changed?' }],
-            conversationSnapshot: 'What changed?',
-            orchestrationStartedAtMs: Date.now() - 25,
-        })
-    );
+    const chatOutcome = await chatService.runChatMessagesWithOutcome({
+        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        messages: [{ role: 'user', content: 'What changed?' }],
+        conversationSnapshot: 'What changed?',
+        orchestrationStartedAtMs: Date.now() - 25,
+    });
+    assertMessageOutcome(chatOutcome);
 
     assert.ok((capturedTotalDurationMs ?? -1) >= 0);
 });
@@ -2109,25 +2093,22 @@ test('runChatMessagesWithOutcome adds a backend repo-explainer response hint', a
         },
     });
 
-    assertMessageOutcome(
-        await chatService.runChatMessagesWithOutcome({
-            contextEnvelope: TEST_CONTEXT_ENVELOPE,
-            messages: [
-                { role: 'user', content: 'Explain Footnote architecture.' },
-            ],
-            conversationSnapshot: 'Explain Footnote architecture.',
-            generation: {
-                reasoningEffort: 'low',
-                verbosity: 'medium',
-                search: {
-                    query: 'Footnote architecture overview',
-                    contextSize: 'medium',
-                    intent: 'repo_explainer',
-                    repoHints: ['architecture'],
-                },
+    const chatOutcome = await chatService.runChatMessagesWithOutcome({
+        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        messages: [{ role: 'user', content: 'Explain Footnote architecture.' }],
+        conversationSnapshot: 'Explain Footnote architecture.',
+        generation: {
+            reasoningEffort: 'low',
+            verbosity: 'medium',
+            search: {
+                query: 'Footnote architecture overview',
+                contextSize: 'medium',
+                intent: 'repo_explainer',
+                repoHints: ['architecture'],
             },
-        })
-    );
+        },
+    });
+    assertMessageOutcome(chatOutcome);
 
     assert.equal(
         seenMessages.some((message) =>
@@ -2178,24 +2159,23 @@ test('runChatMessagesWithOutcome forwards planner-selected generation settings t
         },
     });
 
-    assertMessageOutcome(
-        await chatService.runChatMessagesWithOutcome({
-            contextEnvelope: TEST_CONTEXT_ENVELOPE,
-            messages: [{ role: 'user', content: 'What changed today?' }],
-            conversationSnapshot: 'What changed today?',
-            generation: {
-                reasoningEffort: 'medium',
-                verbosity: 'medium',
-                search: {
-                    query: 'latest OpenAI policy update',
-                    contextSize: 'low',
-                    intent: 'current_facts',
-                    repoHints: [],
-                    topicHints: ['policy', 'openai'],
-                },
+    const chatOutcome = await chatService.runChatMessagesWithOutcome({
+        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        messages: [{ role: 'user', content: 'What changed today?' }],
+        conversationSnapshot: 'What changed today?',
+        generation: {
+            reasoningEffort: 'medium',
+            verbosity: 'medium',
+            search: {
+                query: 'latest OpenAI policy update',
+                contextSize: 'low',
+                intent: 'current_facts',
+                repoHints: [],
+                topicHints: ['policy', 'openai'],
             },
-        })
-    );
+        },
+    });
+    assertMessageOutcome(chatOutcome);
 
     assert.ok(seenRequest?.search);
     assert.equal(seenRequest?.reasoningEffort, 'medium');
@@ -2262,22 +2242,21 @@ test('runChatMessagesWithOutcome drops blank search queries before building the 
         recordUsage: () => undefined,
     });
 
-    assertMessageOutcome(
-        await chatService.runChatMessagesWithOutcome({
-            contextEnvelope: TEST_CONTEXT_ENVELOPE,
-            messages: [{ role: 'user', content: 'Give me a quick summary.' }],
-            conversationSnapshot: 'Give me a quick summary.',
-            generation: {
-                reasoningEffort: 'low',
-                verbosity: 'low',
-                search: {
-                    query: '   ',
-                    contextSize: 'low',
-                    intent: 'current_facts',
-                },
+    const chatOutcome = await chatService.runChatMessagesWithOutcome({
+        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        messages: [{ role: 'user', content: 'Give me a quick summary.' }],
+        conversationSnapshot: 'Give me a quick summary.',
+        generation: {
+            reasoningEffort: 'low',
+            verbosity: 'low',
+            search: {
+                query: '   ',
+                contextSize: 'low',
+                intent: 'current_facts',
             },
-        })
-    );
+        },
+    });
+    assertMessageOutcome(chatOutcome);
 
     assert.equal(seenRequest?.search, undefined);
     assert.deepEqual(capturedRetrieval, {
@@ -2334,22 +2313,21 @@ test('runChatMessagesWithOutcome records usage correctly when VoltAgent handles 
         },
     });
 
-    assertMessageOutcome(
-        await chatService.runChatMessagesWithOutcome({
-            contextEnvelope: TEST_CONTEXT_ENVELOPE,
-            messages: [{ role: 'user', content: 'What changed today?' }],
-            conversationSnapshot: 'What changed today?',
-            generation: {
-                reasoningEffort: 'medium',
-                verbosity: 'medium',
-                search: {
-                    query: 'latest OpenAI policy update',
-                    contextSize: 'low',
-                    intent: 'current_facts',
-                },
+    const chatOutcome = await chatService.runChatMessagesWithOutcome({
+        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        messages: [{ role: 'user', content: 'What changed today?' }],
+        conversationSnapshot: 'What changed today?',
+        generation: {
+            reasoningEffort: 'medium',
+            verbosity: 'medium',
+            search: {
+                query: 'latest OpenAI policy update',
+                contextSize: 'low',
+                intent: 'current_facts',
             },
-        })
-    );
+        },
+    });
+    assertMessageOutcome(chatOutcome);
 
     assert.equal(executorCalled, true);
     assert.ok(usageRecords.length >= 1);
@@ -2890,13 +2868,12 @@ test('runChatMessagesWithOutcome reserves Balanced recovery capacity without rai
         },
     });
 
-    assertMessageOutcome(
-        await chatService.runChatMessagesWithOutcome({
-            contextEnvelope: TEST_CONTEXT_ENVELOPE,
-            messages: [{ role: 'user', content: 'Summarize this.' }],
-            conversationSnapshot: 'Summarize this.',
-        })
-    );
+    const chatOutcome = await chatService.runChatMessagesWithOutcome({
+        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        messages: [{ role: 'user', content: 'Summarize this.' }],
+        conversationSnapshot: 'Summarize this.',
+    });
+    assertMessageOutcome(chatOutcome);
 
     assert.equal(capturedMaxIterations, 1);
     assert.equal(capturedRecoveryCycles, 1);
@@ -2952,13 +2929,12 @@ test('runChatMessagesWithOutcome forwards profile-owned review prompt config and
         },
     });
 
-    assertMessageOutcome(
-        await chatService.runChatMessagesWithOutcome({
-            contextEnvelope: TEST_CONTEXT_ENVELOPE,
-            messages: [{ role: 'user', content: 'Summarize this.' }],
-            conversationSnapshot: 'Summarize this.',
-        })
-    );
+    const chatOutcome = await chatService.runChatMessagesWithOutcome({
+        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        messages: [{ role: 'user', content: 'Summarize this.' }],
+        conversationSnapshot: 'Summarize this.',
+    });
+    assertMessageOutcome(chatOutcome);
 
     assert.equal(typeof capturedReviewDecisionPrompt, 'string');
     assert.equal(typeof capturedRevisionPromptPrefix, 'string');
