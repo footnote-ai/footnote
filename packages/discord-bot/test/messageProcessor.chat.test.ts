@@ -1162,7 +1162,7 @@ test('buildChatRequestFromMessage forwards attachments for backend context integ
     ]);
 });
 
-test('processMessage sends an explicit notice for unread Discord attachments', async () => {
+test('processMessage sends an explicit notice for an unread Discord text attachment', async () => {
     const processor = createProcessor();
     const processorAccess = processor as unknown as ProcessorPrivateAccess;
     const originalChatViaApi = botApi.chatViaApi;
@@ -1170,7 +1170,7 @@ test('processMessage sends an explicit notice for unread Discord attachments', a
     const originalStartTyping = ResponseHandler.prototype.startTyping;
     const originalStopTyping = ResponseHandler.prototype.stopTyping;
     const attachmentUrl =
-        'https://cdn.discordapp.com/attachments/123/457/clip.mp4';
+        'https://cdn.discordapp.com/attachments/123/457/meeting-notes.txt';
     const sentMessages: string[] = [];
 
     processorAccess.checkRateLimits = async () => ({ allowed: true });
@@ -1178,7 +1178,7 @@ test('processMessage sends an explicit notice for unread Discord attachments', a
         request: {
             surface: 'discord',
             trigger: { kind: 'direct', messageId: 'message-attach-status' },
-            latestUserInput: 'What is happening in this clip?',
+            latestUserInput: 'Please read these notes.',
             conversation: [],
             capabilities: {
                 canReact: true,
@@ -1190,9 +1190,9 @@ test('processMessage sends an explicit notice for unread Discord attachments', a
     });
     processorAccess.executeChatAction = async () => undefined;
     const discordAttachment = {
-        name: 'clip.mp4',
+        name: 'meeting-notes.txt',
         url: attachmentUrl,
-        contentType: 'video/mp4',
+        contentType: 'text/plain',
     };
     const responseMetadata = {
         ...createMetadata(),
@@ -1200,7 +1200,8 @@ test('processMessage sends an explicit notice for unread Discord attachments', a
             {
                 title: 'Discord attachment 1 (not read)',
                 url: attachmentUrl,
-                snippet: 'Could not read: Video attachments are unsupported.',
+                snippet:
+                    'Could not read: The text attachment could not be downloaded.',
             },
             {
                 title: 'Discord attachment 2 (not read)',
@@ -1226,7 +1227,7 @@ test('processMessage sends an explicit notice for unread Discord attachments', a
 
     const message = {
         id: 'message-attach-status',
-        content: 'What is happening in this clip?',
+        content: 'Please read these notes.',
         author: { id: 'user-1', username: 'Jordan' },
         channel: { id: 'channel-1' },
         channelId: 'channel-1',
@@ -1251,7 +1252,7 @@ test('processMessage sends an explicit notice for unread Discord attachments', a
     }
 
     assert.deepEqual(sentMessages, [
-        'Attachment note: Discord attachment 1 could not be read: Video attachments are unsupported. Readable formats are UTF-8 .txt, .md/.markdown, .csv/.tsv, .json/.jsonl/.ndjson, .yaml/.yml, .toml, .ini/.conf, .log, and .xml; limits are 64 KiB per file, five text files, and 128 KiB combined.',
+        'Attachment note: Discord attachment 1 could not be read: The text attachment could not be downloaded. Readable formats are UTF-8 .txt, .md/.markdown, .csv/.tsv, .json/.jsonl/.ndjson, .yaml/.yml, .toml, .ini/.conf, .log, and .xml; limits are 64 KiB per file, five text files, and 128 KiB combined.',
     ]);
 });
 
