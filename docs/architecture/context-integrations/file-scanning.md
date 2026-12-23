@@ -26,9 +26,9 @@ extensions are `.txt`, `.md`, `.markdown`, `.csv`, `.tsv`, `.json`, `.jsonl`,
 format and host rules are fixed in code.
 
 Attachment contents are JSON-encoded as untrusted advisory evidence for the
-normal chat model input. They are not appended to `latestUserInput`. The
-configured chat model provider may receive this evidence. This path adds no
-content logging or file storage. The existing opt-in
+normal chat model input. They are not appended to `latestUserInput`, and raw
+Discord text is excluded from persisted workflow artifacts. The configured chat
+model provider may receive this evidence. The existing opt-in
 `FOOTNOTE_DEBUG_CAPTURE_MODEL_IO=true` can persist serialized model messages,
 including attachment text, bounded/redacted to 16,384 code units.
 

@@ -133,12 +133,21 @@ const isDiscordCdnUrl = (rawUrl: string): URL | null => {
     }
 };
 
+const cancelResponseBody = async (response: Response): Promise<void> => {
+    try {
+        await response.body?.cancel();
+    } catch {
+        // Preserve the original rejection when the transport has already closed.
+    }
+};
+
 const readBoundedResponse = async (
     response: Response,
     maxBytes: number
 ): Promise<Buffer> => {
     const contentLength = Number(response.headers.get('content-length'));
     if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+        await cancelResponseBody(response);
         throw new RangeError('Attachment response exceeded the read limit.');
     }
 
@@ -161,7 +170,11 @@ const readBoundedResponse = async (
             if (next.done) break;
             byteLength += next.value.byteLength;
             if (byteLength > maxBytes) {
-                await reader.cancel();
+                try {
+                    await reader.cancel();
+                } catch {
+                    // Preserve the bounded-read outcome if transport cleanup fails.
+                }
                 throw new RangeError(
                     'Attachment response exceeded the read limit.'
                 );
@@ -196,6 +209,7 @@ const readOneAttachment = async (
             signal,
         });
         if (!response.ok) {
+            await cancelResponseBody(response);
             return {
                 index: attachment.index,
                 status: 'failed',

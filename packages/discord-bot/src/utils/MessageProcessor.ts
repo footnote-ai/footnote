@@ -532,30 +532,32 @@ export class MessageProcessor {
                 }
                 return;
             }
-            await this.executeChatAction(
+            const attachmentNoticeAllowed = await this.executeChatAction(
                 message,
                 responseHandler,
                 chatResponse,
                 directReply,
                 chatContext.recoveredImageContext
             );
-            const attachmentNotice = this.getDiscordAttachmentNotice(
-                message,
-                chatResponse
-            );
-            if (attachmentNotice) {
-                try {
-                    await responseHandler.sendMessage(attachmentNotice);
-                } catch (error) {
-                    logger.warn(
-                        `Failed to send Discord attachment status for message ${message.id}.`,
-                        {
-                            error:
-                                error instanceof Error
-                                    ? error.message
-                                    : String(error),
-                        }
-                    );
+            if (attachmentNoticeAllowed) {
+                const attachmentNotice = this.getDiscordAttachmentNotice(
+                    message,
+                    chatResponse
+                );
+                if (attachmentNotice) {
+                    try {
+                        await responseHandler.sendMessage(attachmentNotice);
+                    } catch (error) {
+                        logger.warn(
+                            `Failed to send Discord attachment status for message ${message.id}.`,
+                            {
+                                error:
+                                    error instanceof Error
+                                        ? error.message
+                                        : String(error),
+                            }
+                        );
+                    }
                 }
             }
         } finally {
@@ -927,7 +929,7 @@ export class MessageProcessor {
         chatResponse: DiscordChatApiResponse,
         directReply: boolean,
         recoveredImageContext: RecoveredImageContext | null
-    ): Promise<void> {
+    ): Promise<boolean> {
         const preSendSafetyOutcome =
             this.resolvePreSendSafetyOutcome(chatResponse);
         if (preSendSafetyOutcome.kind === 'allow') {
@@ -992,7 +994,7 @@ export class MessageProcessor {
                 [],
                 directReply
             );
-            return;
+            return false;
         }
 
         switch (chatResponse.action) {
@@ -1000,13 +1002,13 @@ export class MessageProcessor {
                 logger.debug(
                     `Backend chat chose ignore for message ${message.id}.`
                 );
-                return;
+                return false;
             case 'react':
                 if (!isChatReactAction(chatResponse)) {
                     logger.warn(
                         'Backend chat returned a malformed react action; ignoring.'
                     );
-                    return;
+                    return false;
                 }
                 try {
                     await responseHandler.addReaction(chatResponse.reaction);
@@ -1017,6 +1019,7 @@ export class MessageProcessor {
                             contentLength: message.content.length,
                         }
                     );
+                    return true;
                 } catch (error) {
                     logger.warn(
                         `Backend chat reaction failed for message ${message.id}.`,
@@ -1028,14 +1031,14 @@ export class MessageProcessor {
                                     : String(error),
                         }
                     );
+                    return false;
                 }
-                return;
             case 'image':
                 if (!isChatImageAction(chatResponse)) {
                     logger.warn(
                         'Backend chat returned a malformed image action; ignoring.'
                     );
-                    return;
+                    return false;
                 }
                 await this.executeChatImageAction(
                     message,
@@ -1044,13 +1047,13 @@ export class MessageProcessor {
                     directReply,
                     recoveredImageContext
                 );
-                return;
+                return true;
             case 'message':
                 if (!isChatMessageAction(chatResponse)) {
                     logger.warn(
                         'Backend chat returned a malformed message action; ignoring.'
                     );
-                    return;
+                    return false;
                 }
                 await this.executeChatMessageAction(
                     message,
@@ -1058,12 +1061,12 @@ export class MessageProcessor {
                     chatResponse,
                     directReply
                 );
-                return;
+                return true;
             default:
                 logger.warn(
                     `Backend chat returned unsupported action "${chatResponse.action}". Ignoring until the bot adds explicit support.`
                 );
-                return;
+                return false;
         }
     }
 

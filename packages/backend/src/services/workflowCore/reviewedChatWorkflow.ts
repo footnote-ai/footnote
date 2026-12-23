@@ -1961,7 +1961,9 @@ export const runBoundedReviewWorkflow = async (
         );
         const evidenceArtifacts = evidenceResults.flatMap((result) =>
             result.outcome === 'executed'
-                ? (result.evidence?.content ?? [])
+                ? (result.evidence?.artifactContent ??
+                  result.evidence?.content ??
+                  [])
                 : []
         );
         const trustGraphTargets =

@@ -1519,6 +1519,8 @@ type ContextStepBaseResult = {
  */
 export type ContextStepEvidence = {
     content: string[];
+    /** Optional subset safe to include in persisted workflow artifacts. */
+    artifactContent?: string[];
 };
 
 export type ContextStepExecutedResult = ContextStepBaseResult & {

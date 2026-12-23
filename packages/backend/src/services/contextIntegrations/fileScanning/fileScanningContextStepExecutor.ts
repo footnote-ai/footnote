@@ -132,13 +132,14 @@ export const createFileScanningContextStepExecutor = ({
                   }
               )
             : [];
-        const discordTextResultsByUrl = new Map<
-            string,
+        const discordTextResultsByAttachment = new Map<
+            (typeof attachmentList)[number],
             DiscordTextAttachmentResult
         >();
         for (const result of discordTextResults) {
             const attachment = nonImageAttachments[result.index - 1];
-            if (attachment) discordTextResultsByUrl.set(attachment.url, result);
+            if (attachment)
+                discordTextResultsByAttachment.set(attachment, result);
         }
         const imageAttachment =
             imageAttachments.length === 1 ? imageAttachments[0] : undefined;
@@ -172,6 +173,7 @@ export const createFileScanningContextStepExecutor = ({
         }
 
         const evidenceContent: string[] = [];
+        const artifactEvidenceContent: string[] = [];
         const sources: Citation[] = [];
         const trustedInstructions: string[] = [];
         const imageEvidenceContent: string[] = [];
@@ -182,6 +184,9 @@ export const createFileScanningContextStepExecutor = ({
                 : undefined;
         if (reusedImageResult?.outcome === 'executed') {
             evidenceContent.push(
+                ...(reusedImageResult.evidence?.content ?? [])
+            );
+            artifactEvidenceContent.push(
                 ...(reusedImageResult.evidence?.content ?? [])
             );
             sources.push(...(reusedImageResult.sources ?? []));
@@ -211,6 +216,7 @@ export const createFileScanningContextStepExecutor = ({
                         snippet: 'Image scanning unavailable at runtime.',
                     });
                     evidenceContent.push(content);
+                    artifactEvidenceContent.push(content);
                     imageEvidenceContent.push(content);
                     sources.push(source);
                     imageSources.push(source);
@@ -243,6 +249,7 @@ export const createFileScanningContextStepExecutor = ({
                             'Backend image-description context integration.',
                     });
                     evidenceContent.push(content);
+                    artifactEvidenceContent.push(content);
                     imageEvidenceContent.push(content);
                     sources.push(source);
                     imageSources.push(source);
@@ -256,6 +263,7 @@ export const createFileScanningContextStepExecutor = ({
                             'Image scan failed while keeping response flow non-blocking.',
                     });
                     evidenceContent.push(content);
+                    artifactEvidenceContent.push(content);
                     imageEvidenceContent.push(content);
                     sources.push(source);
                     imageSources.push(source);
@@ -264,13 +272,12 @@ export const createFileScanningContextStepExecutor = ({
             }
 
             if (isDiscordSurface) {
-                const discordTextResult = discordTextResultsByUrl.get(
-                    attachment.url
-                );
+                const discordTextResult =
+                    discordTextResultsByAttachment.get(attachment);
                 if (!discordTextResult) {
-                    evidenceContent.push(
-                        `[Attachment ${index + 1}] The file scan did not produce a result for this Discord attachment.`
-                    );
+                    const content = `[Attachment ${index + 1}] The file scan did not produce a result for this Discord attachment.`;
+                    evidenceContent.push(content);
+                    artifactEvidenceContent.push(content);
                     continue;
                 }
                 const title = `Discord attachment ${index + 1}`;
@@ -301,6 +308,9 @@ export const createFileScanningContextStepExecutor = ({
                 evidenceContent.push(
                     `[Attachment ${index + 1}] ${failureMessage} The attachment contents were not read.`
                 );
+                artifactEvidenceContent.push(
+                    `[Attachment ${index + 1}] ${failureMessage} The attachment contents were not read.`
+                );
                 sources.push({
                     title: `${title} (not read)`,
                     url: attachment.url,
@@ -312,6 +322,9 @@ export const createFileScanningContextStepExecutor = ({
             const normalizedType =
                 contentType.length > 0 ? contentType : 'unknown';
             evidenceContent.push(
+                `[Attachment ${index + 1}] non-image file attached (${normalizedType}).`
+            );
+            artifactEvidenceContent.push(
                 `[Attachment ${index + 1}] non-image file attached (${normalizedType}).`
             );
             sources.push(
@@ -338,6 +351,9 @@ export const createFileScanningContextStepExecutor = ({
             toolName: FILE_SCAN_TOOL_NAME,
             evidence: {
                 content: evidenceContent,
+                ...(hasDiscordNonImageAttachments && {
+                    artifactContent: artifactEvidenceContent,
+                }),
             },
             ...(trustedInstructions.length > 0 && {
                 trustedInstructions: Array.from(new Set(trustedInstructions)),
@@ -349,7 +365,11 @@ export const createFileScanningContextStepExecutor = ({
                     imageAttachment === undefined) &&
                     failedImageScans === 0
                     ? 'not_retained'
-                    : providerDisposition
+                    : reusedImageResult
+                      ? 'reused'
+                      : imageScanExpired
+                        ? 'expired'
+                        : providerDisposition
             ),
         });
         if (

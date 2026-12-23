@@ -212,10 +212,15 @@ test('canonical context Attempt metadata retains bounded TrustGraph facts withou
     );
 });
 
-test('runBoundedReviewWorkflow executes injected context step and records context artifacts before generation', async () => {
+test('runBoundedReviewWorkflow keeps model evidence out of persisted artifacts when requested', async () => {
+    const privateAttachmentText =
+        'Synthetic private attachment text stays in model context only.';
+    const safeArtifact = '[Attachment 1] Discord text attachment was read.';
+    let generationMessages: readonly { role: string; content: unknown }[] = [];
     const generationRuntime: GenerationRuntime = {
         kind: 'test-runtime',
-        async generate() {
+        async generate(request) {
+            generationMessages = request.messages;
             return {
                 text: 'draft',
                 model: 'gpt-5-mini',
@@ -256,21 +261,32 @@ test('runBoundedReviewWorkflow executes injected context step and records contex
         },
         contextStepRequests: [
             {
-                integrationName: 'weather_forecast',
+                integrationName: 'file_scan',
                 requested: true,
                 eligible: true,
-                input: { location: 'Indianapolis' },
+                input: {
+                    surface: 'discord',
+                    latestUserInput: 'Please read this synthetic attachment.',
+                    attachments: [
+                        {
+                            kind: 'file',
+                            url: 'https://cdn.discordapp.com/attachments/123/487/notes.txt',
+                            contentType: 'text/plain',
+                        },
+                    ],
+                },
             },
         ],
         contextStepExecutor: async () => ({
             outcome: 'executed',
             executionContext: {
-                toolName: 'weather_forecast',
+                toolName: 'file_scan',
                 status: 'executed',
                 durationMs: 4,
             },
             evidence: {
-                content: ['weather_context: clear skies'],
+                content: [privateAttachmentText],
+                artifactContent: [safeArtifact],
             },
         }),
         captureUsage: (generationResult) => ({
@@ -292,9 +308,13 @@ test('runBoundedReviewWorkflow executes injected context step and records contex
     );
     assert.ok(toolStep);
     assert.equal(toolStep.outcome.status, 'executed');
-    assert.deepEqual(toolStep.outcome.artifacts, [
-        'weather_context: clear skies',
-    ]);
+    assert.deepEqual(toolStep.outcome.artifacts, [safeArtifact]);
+    assert.equal(
+        generationMessages.some(
+            (message) => message.content === privateAttachmentText
+        ),
+        true
+    );
 });
 
 test('runBoundedReviewWorkflow preserves backend-injected context steps after planner continuation', async () => {
