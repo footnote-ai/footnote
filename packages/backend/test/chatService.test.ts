@@ -95,6 +95,38 @@ const createTestChatMessagesInput = (
     conversationSnapshot: question,
 });
 
+type TestChatGeneration = NonNullable<RunChatMessagesInput['generation']>;
+type TestChatSearch = NonNullable<TestChatGeneration['search']>;
+
+const createTestSearchGeneration = (input: {
+    reasoningEffort: TestChatGeneration['reasoningEffort'];
+    verbosity: TestChatGeneration['verbosity'];
+    query: string;
+    contextSize: TestChatSearch['contextSize'];
+    intent: TestChatSearch['intent'];
+    repoHints?: string[];
+    topicHints?: string[];
+}): TestChatGeneration => ({
+    reasoningEffort: input.reasoningEffort,
+    verbosity: input.verbosity,
+    search: {
+        query: input.query,
+        contextSize: input.contextSize,
+        intent: input.intent,
+        ...(input.repoHints === undefined
+            ? {}
+            : { repoHints: input.repoHints }),
+        ...(input.topicHints === undefined
+            ? {}
+            : { topicHints: input.topicHints }),
+    },
+});
+
+const TEST_REVIEW_GENERATION: TestChatGeneration = {
+    reasoningEffort: 'low',
+    verbosity: 'low',
+};
+
 function assertMessageOutcome(
     result: RunChatMessagesResult
 ): asserts result is Extract<RunChatMessagesResult, { kind: 'message' }> {
@@ -2108,16 +2140,14 @@ test('runChatMessagesWithOutcome adds a backend repo-explainer response hint', a
 
     const chatOutcome = await chatService.runChatMessagesWithOutcome(
         createTestChatMessagesInput('Explain Footnote architecture.', {
-            generation: {
+            generation: createTestSearchGeneration({
                 reasoningEffort: 'low',
                 verbosity: 'medium',
-                search: {
-                    query: 'Footnote architecture overview',
-                    contextSize: 'medium',
-                    intent: 'repo_explainer',
-                    repoHints: ['architecture'],
-                },
-            },
+                query: 'Footnote architecture overview',
+                contextSize: 'medium',
+                intent: 'repo_explainer',
+                repoHints: ['architecture'],
+            }),
         })
     );
     assertMessageOutcome(chatOutcome);
@@ -2173,17 +2203,15 @@ test('runChatMessagesWithOutcome forwards planner-selected generation settings t
 
     const chatOutcome = await chatService.runChatMessagesWithOutcome(
         createTestChatMessagesInput('What changed today?', {
-            generation: {
+            generation: createTestSearchGeneration({
                 reasoningEffort: 'medium',
                 verbosity: 'medium',
-                search: {
-                    query: 'latest OpenAI policy update',
-                    contextSize: 'low',
-                    intent: 'current_facts',
-                    repoHints: [],
-                    topicHints: ['policy', 'openai'],
-                },
-            },
+                query: 'latest OpenAI policy update',
+                contextSize: 'low',
+                intent: 'current_facts',
+                repoHints: [],
+                topicHints: ['policy', 'openai'],
+            }),
         })
     );
     assertMessageOutcome(chatOutcome);
@@ -2480,10 +2508,7 @@ test('runChatMessagesWithOutcome executes Reviewed loop and forwards workflow li
     const response = await chatService.runChatMessagesWithOutcome(
         createTestChatMessagesInput('Summarize this.', {
             orchestrationStartedAtMs: Date.parse('2026-10-23T00:30:00.000Z'),
-            generation: {
-                reasoningEffort: 'low',
-                verbosity: 'low',
-            },
+            generation: TEST_REVIEW_GENERATION,
         })
     );
     assertMessageOutcome(response);
@@ -2564,10 +2589,7 @@ test('runChatMessagesWithOutcome fails open when review output is invalid', asyn
 
     const response = await chatService.runChatMessagesWithOutcome(
         createTestChatMessagesInput('Summarize this.', {
-            generation: {
-                reasoningEffort: 'low',
-                verbosity: 'low',
-            },
+            generation: TEST_REVIEW_GENERATION,
         })
     );
     assertMessageOutcome(response);
@@ -3528,7 +3550,7 @@ test('runChatMessagesWithOutcome handles internal no-generation reasons with fal
     }
 });
 
-test('runChatMessagesWithOutcome preserves no-generation lineage when fallback routing chain exhausts', async () => {
+test('fallback routing exhaustion returns a no-generation response', async () => {
     let generationCalls = 0;
     const usageRecords: BackendLLMCostRecord[] = [];
     let traceMetadata: ResponseMetadata | undefined;
@@ -3602,7 +3624,7 @@ test('runChatMessagesWithOutcome preserves no-generation lineage when fallback r
     assert.equal(fallbackExecution, undefined);
 });
 
-test('runChatMessagesWithOutcome attributes a failed workflow route to the actual Terra attempt', async () => {
+test('failed Terra attempts keep their actual routed profile attribution', async () => {
     const response = await createChatService({
         generationRuntime: {
             kind: 'test-runtime',
@@ -4192,7 +4214,7 @@ test('runChatMessagesWithOutcome keeps no-generation surfaced when execution pol
     assert.equal(fallbackExecution, undefined);
 });
 
-test('runChatMessagesWithOutcome surfaces no-generation when direct generation routing chain exhausts', async () => {
+test('direct routing exhaustion returns a no-generation response', async () => {
     let generationCalls = 0;
     const usageRecords: BackendLLMCostRecord[] = [];
     let traceMetadata: ResponseMetadata | undefined;
@@ -4762,7 +4784,7 @@ test('runChatMessagesWithOutcome trustgraph ON/OFF does not change local executi
     );
 });
 
-test('runChatMessagesWithOutcome preserves local response authority when TrustGraph ownership denies under Execution Contract policy carriage', async () => {
+test('TrustGraph ownership denial does not replace the local chat response', async () => {
     const scopeOwnershipValidator =
         createScopeOwnershipValidatorFromTenancyService({
             validatorId: 'backend_tenancy_v1',
@@ -4846,149 +4868,91 @@ test('runChatMessagesWithOutcome preserves local response authority when TrustGr
     assert.equal(trustGraph?.failOpenBehavior, 'local_behavior');
 });
 
-test('runChatMessagesWithOutcome surfaces workflow terminal react outcome as terminal action response', async () => {
-    let storedMetadata: ResponseMetadata | undefined;
-    const chatService = createChatService({
-        generationRuntime: createRuntime(),
-        storeTrace: async (metadata) => {
-            storedMetadata = metadata;
+const terminalActionCases = [
+    {
+        name: 'react',
+        question: 'React only',
+        workflowId: 'wf_terminal_react',
+        terminalAction: {
+            responseAction: 'react',
+            reaction: '🔥',
         },
-        buildResponseMetadata: (_generation, runtimeContext) => ({
-            ...createMetadata(),
-            workflow: runtimeContext.workflow,
-        }),
-        defaultModel: 'gpt-5-mini',
-        recordUsage: () => undefined,
-        chatWorkflowConfig: {
-            modeId: 'grounded',
-            reviewLoopEnabled: true,
-            maxIterations: 1,
-            maxDurationMs: 15000,
+    },
+    {
+        name: 'ignore',
+        question: 'Ignore this',
+        workflowId: 'wf_terminal_ignore',
+        terminalAction: { responseAction: 'ignore' },
+    },
+    {
+        name: 'image',
+        question: 'Generate image',
+        workflowId: 'wf_terminal_image',
+        terminalAction: {
+            responseAction: 'image',
+            imageRequest: { prompt: 'Draw a skyline' },
         },
-        runReviewWorkflow: async (input) =>
-            ({
-                outcome: 'terminal_action',
-                terminalAction: {
-                    responseAction: 'react',
-                    reaction: '🔥',
-                },
-                workflowLineage: {
-                    workflowId: 'wf_terminal_react',
-                    workflowName: input.workflowConfig.workflowName,
-                    status: 'completed',
-                    terminationReason: 'goal_satisfied',
-                    stepCount: 1,
-                    maxSteps: 2,
-                    maxDurationMs: input.workflowConfig.maxDurationMs,
-                    steps: [],
-                },
-            }) satisfies RunBoundedReviewWorkflowResult,
-    });
+    },
+] as const;
 
-    const result = await chatService.runChatMessagesWithOutcome(
-        createTestChatMessagesInput('React only')
-    );
-
-    assert.equal(result.kind, 'terminal_action');
-    if (result.kind !== 'terminal_action') {
-        throw new Error('Expected terminal_action result');
-    }
-    assert.equal(result.response.action, 'react');
-    assert.equal(storedMetadata?.workflow?.workflowId, 'wf_terminal_react');
-});
-
-test('runChatMessagesWithOutcome surfaces workflow terminal ignore outcome as terminal action response', async () => {
-    const chatService = createChatService({
-        generationRuntime: createRuntime(),
-        storeTrace: async () => undefined,
-        buildResponseMetadata: () => createMetadata(),
-        defaultModel: 'gpt-5-mini',
-        recordUsage: () => undefined,
-        chatWorkflowConfig: {
-            modeId: 'grounded',
-            reviewLoopEnabled: true,
-            maxIterations: 1,
-            maxDurationMs: 15000,
-        },
-        runReviewWorkflow: async (input) =>
-            ({
-                outcome: 'terminal_action',
-                terminalAction: {
-                    responseAction: 'ignore',
-                },
-                workflowLineage: {
-                    workflowId: 'wf_terminal_ignore',
-                    workflowName: input.workflowConfig.workflowName,
-                    status: 'completed',
-                    terminationReason: 'goal_satisfied',
-                    stepCount: 1,
-                    maxSteps: 2,
-                    maxDurationMs: input.workflowConfig.maxDurationMs,
-                    steps: [],
-                },
-            }) satisfies RunBoundedReviewWorkflowResult,
-    });
-
-    const result = await chatService.runChatMessagesWithOutcome(
-        createTestChatMessagesInput('Ignore this')
-    );
-
-    assert.equal(result.kind, 'terminal_action');
-    if (result.kind !== 'terminal_action') {
-        throw new Error('Expected terminal_action result');
-    }
-    assert.equal(result.response.action, 'ignore');
-});
-
-test('runChatMessagesWithOutcome surfaces workflow terminal image outcome as terminal action response', async () => {
-    const chatService = createChatService({
-        generationRuntime: createRuntime(),
-        storeTrace: async () => undefined,
-        buildResponseMetadata: () => createMetadata(),
-        defaultModel: 'gpt-5-mini',
-        recordUsage: () => undefined,
-        chatWorkflowConfig: {
-            modeId: 'grounded',
-            reviewLoopEnabled: true,
-            maxIterations: 1,
-            maxDurationMs: 15000,
-        },
-        runReviewWorkflow: async (input) =>
-            ({
-                outcome: 'terminal_action',
-                terminalAction: {
-                    responseAction: 'image',
-                    imageRequest: {
-                        prompt: 'Draw a skyline',
+for (const terminalCase of terminalActionCases) {
+    test(`runChatMessagesWithOutcome surfaces workflow terminal ${terminalCase.name} action`, async () => {
+        let storedMetadata: ResponseMetadata | undefined;
+        const chatService = createChatService({
+            generationRuntime: createRuntime(),
+            storeTrace: async (metadata) => {
+                storedMetadata = metadata;
+            },
+            buildResponseMetadata: (_generation, runtimeContext) => ({
+                ...createMetadata(),
+                workflow: runtimeContext.workflow,
+            }),
+            defaultModel: 'gpt-5-mini',
+            recordUsage: () => undefined,
+            chatWorkflowConfig: {
+                modeId: 'grounded',
+                reviewLoopEnabled: true,
+                maxIterations: 1,
+                maxDurationMs: 15000,
+            },
+            runReviewWorkflow: async (input) =>
+                ({
+                    outcome: 'terminal_action',
+                    terminalAction: terminalCase.terminalAction,
+                    workflowLineage: {
+                        workflowId: terminalCase.workflowId,
+                        workflowName: input.workflowConfig.workflowName,
+                        status: 'completed',
+                        terminationReason: 'goal_satisfied',
+                        stepCount: 1,
+                        maxSteps: 2,
+                        maxDurationMs: input.workflowConfig.maxDurationMs,
+                        steps: [],
                     },
-                },
-                workflowLineage: {
-                    workflowId: 'wf_terminal_image',
-                    workflowName: input.workflowConfig.workflowName,
-                    status: 'completed',
-                    terminationReason: 'goal_satisfied',
-                    stepCount: 1,
-                    maxSteps: 2,
-                    maxDurationMs: input.workflowConfig.maxDurationMs,
-                    steps: [],
-                },
-            }) satisfies RunBoundedReviewWorkflowResult,
+                }) satisfies RunBoundedReviewWorkflowResult,
+        });
+
+        const result = await chatService.runChatMessagesWithOutcome(
+            createTestChatMessagesInput(terminalCase.question)
+        );
+
+        assert.equal(result.kind, 'terminal_action');
+        if (result.kind !== 'terminal_action') {
+            throw new Error('Expected terminal_action result');
+        }
+        assert.equal(result.response.action, terminalCase.name);
+        assert.equal(
+            storedMetadata?.workflow?.workflowId,
+            terminalCase.workflowId
+        );
+        if (result.response.action === 'react') {
+            assert.equal(result.response.reaction, '🔥');
+        }
+        if (result.response.action === 'image') {
+            assert.equal(result.response.imageRequest.prompt, 'Draw a skyline');
+        }
     });
-
-    const result = await chatService.runChatMessagesWithOutcome(
-        createTestChatMessagesInput('Generate image')
-    );
-
-    assert.equal(result.kind, 'terminal_action');
-    if (result.kind !== 'terminal_action') {
-        throw new Error('Expected terminal_action result');
-    }
-    assert.equal(result.response.action, 'image');
-    if (result.response.action !== 'image') {
-        throw new Error('Expected image action');
-    }
-    assert.equal(result.response.imageRequest.prompt, 'Draw a skyline');
-});
+}
 
 test('runChatMessagesWithOutcome fails loudly when contextEnvelope is omitted', async () => {
     const chatService = createChatService({
