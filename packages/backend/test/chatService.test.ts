@@ -77,6 +77,7 @@ const TEST_CONTEXT_ENVELOPE: ConversationContextEnvelope = {
         projectedSpeakerLabelCount: 0,
     },
 };
+const TEST_CHAT_CONTEXT = { contextEnvelope: TEST_CONTEXT_ENVELOPE };
 
 function assertMessageOutcome(
     result: RunChatMessagesResult
@@ -455,7 +456,7 @@ test('runChatMessagesWithOutcome normalizes Discord output at the backend bounda
     });
 
     const response = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [
             { role: 'assistant', content: 'Ari: Earlier answer.' },
             { role: 'user', content: 'Continue.' },
@@ -810,7 +811,7 @@ test('createChatService preserves the caller-requested model when the runtime om
     });
 
     const chatOutcome = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'What changed?' }],
         conversationSnapshot: 'What changed?',
         model: 'gpt-5.1',
@@ -984,7 +985,7 @@ test('runChatMessagesWithOutcome preserves runtime-reported model in workflow ge
     });
 
     const chatOutcome = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'What changed?' }],
         conversationSnapshot: 'What changed?',
     });
@@ -1048,7 +1049,7 @@ test('runChatMessagesWithOutcome passes planner temperament into response metada
     });
 
     const chatOutcome = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'What changed?' }],
         conversationSnapshot: 'What changed?',
         plannerTemperament: {
@@ -1151,7 +1152,7 @@ test('runChatMessagesWithOutcome derives finalTemperament and assess TRACE diver
     });
 
     const chatOutcome = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'What changed?' }],
         conversationSnapshot: 'What changed?',
         plannerTemperament: {
@@ -1225,7 +1226,7 @@ test('runChatMessagesWithOutcome omits assess TRACE divergence reason when final
     });
 
     const chatOutcome = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'What changed?' }],
         conversationSnapshot: 'What changed?',
         plannerTemperament: {
@@ -1326,7 +1327,7 @@ test('runChatMessagesWithOutcome preserves planner temperament for context-step 
     });
 
     const chatOutcome = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'Weather in Springfield' }],
         conversationSnapshot: 'Weather in Springfield',
         plannerTemperament: {
@@ -1436,7 +1437,7 @@ test('runChatMessagesWithOutcome derives reviewRuntime.revised from refinement-a
         await withoutRefinementApplied.runChatMessagesWithOutcome({
             messages: [{ role: 'user', content: 'Refine this.' }],
             conversationSnapshot: 'snapshot',
-            contextEnvelope: TEST_CONTEXT_ENVELOPE,
+            ...TEST_CHAT_CONTEXT,
         });
     assert.equal(withoutRefinementOutcome.kind, 'message');
     if (withoutRefinementOutcome.kind !== 'message') {
@@ -1510,7 +1511,7 @@ test('runChatMessagesWithOutcome derives reviewRuntime.revised from refinement-a
         await withRefinementApplied.runChatMessagesWithOutcome({
             messages: [{ role: 'user', content: 'Refine this.' }],
             conversationSnapshot: 'snapshot',
-            contextEnvelope: TEST_CONTEXT_ENVELOPE,
+            ...TEST_CHAT_CONTEXT,
         });
     assert.equal(withRefinementOutcome.kind, 'message');
     if (withRefinementOutcome.kind !== 'message') {
@@ -1544,7 +1545,7 @@ test('runChatMessagesWithOutcome passes structured retrieval facts into response
     });
 
     const chatOutcome = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'What changed today?' }],
         conversationSnapshot: 'What changed today?',
         provider: 'openai',
@@ -1636,7 +1637,7 @@ test('runChatMessagesWithOutcome reports context-step evidence as retrieval used
     });
 
     const chatOutcome = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'What changed in PR #528?' }],
         conversationSnapshot: 'What changed in PR #528?',
     });
@@ -1674,7 +1675,7 @@ test('runChatMessagesWithOutcome passes non-retrieval facts for plain VoltAgent-
     });
 
     const chatOutcome = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'Give me a quick summary.' }],
         conversationSnapshot: 'Give me a quick summary.',
         generation: {
@@ -1708,7 +1709,7 @@ test('runChatMessagesWithOutcome forwards execution context into metadata runtim
     });
 
     const chatOutcome = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'What changed?' }],
         conversationSnapshot: 'What changed?',
         executionContext: {
@@ -1854,7 +1855,7 @@ test('runChatMessagesWithOutcome records planner lineage in workflow steps for r
     });
 
     const response = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'Summarize this.' }],
         conversationSnapshot: 'Summarize this.',
     });
@@ -1887,7 +1888,7 @@ test('runChatMessagesWithOutcome marks tool execution as executed when retrieval
     });
 
     const chatOutcome = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'Search this.' }],
         conversationSnapshot: 'Search this.',
         generation: {
@@ -1926,7 +1927,7 @@ test('runChatMessagesWithOutcome preserves non-search tool execution context whe
     });
 
     const chatOutcome = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'Weather at these coordinates.' }],
         conversationSnapshot: 'Weather at these coordinates.',
         executionContext: {
@@ -1977,7 +1978,7 @@ test('runChatMessagesWithOutcome preserves explicit failed web_search tool conte
     });
 
     const chatOutcome = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'Search this.' }],
         conversationSnapshot: 'Search this.',
         executionContext: {
@@ -2019,7 +2020,7 @@ test('runChatMessagesWithOutcome forwards total orchestration duration when prov
     });
 
     const chatOutcome = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'What changed?' }],
         conversationSnapshot: 'What changed?',
         orchestrationStartedAtMs: Date.now() - 25,
@@ -2094,7 +2095,7 @@ test('runChatMessagesWithOutcome adds a backend repo-explainer response hint', a
     });
 
     const chatOutcome = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'Explain Footnote architecture.' }],
         conversationSnapshot: 'Explain Footnote architecture.',
         generation: {
@@ -2160,7 +2161,7 @@ test('runChatMessagesWithOutcome forwards planner-selected generation settings t
     });
 
     const chatOutcome = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'What changed today?' }],
         conversationSnapshot: 'What changed today?',
         generation: {
@@ -2200,7 +2201,7 @@ test('runChatMessagesWithOutcome tolerates optional memory retrievals field on r
     });
 
     const response = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'What changed?' }],
         conversationSnapshot: 'What changed?',
     });
@@ -2243,7 +2244,7 @@ test('runChatMessagesWithOutcome drops blank search queries before building the 
     });
 
     const chatOutcome = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'Give me a quick summary.' }],
         conversationSnapshot: 'Give me a quick summary.',
         generation: {
@@ -2314,7 +2315,7 @@ test('runChatMessagesWithOutcome records usage correctly when VoltAgent handles 
     });
 
     const chatOutcome = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'What changed today?' }],
         conversationSnapshot: 'What changed today?',
         generation: {
@@ -2379,7 +2380,7 @@ test('runChatMessagesWithOutcome stores evidence and freshness chips for retriev
     });
 
     const response = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'What changed today?' }],
         conversationSnapshot: 'What changed today?',
         generation: {
@@ -2467,7 +2468,7 @@ test('runChatMessagesWithOutcome executes Reviewed loop and forwards workflow li
     });
 
     const response = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'Summarize this.' }],
         orchestrationStartedAtMs: Date.parse('2026-10-23T00:30:00.000Z'),
         conversationSnapshot: 'Summarize this.',
@@ -2553,7 +2554,7 @@ test('runChatMessagesWithOutcome fails open when review output is invalid', asyn
     });
 
     const response = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'Summarize this.' }],
         conversationSnapshot: 'Summarize this.',
         generation: {
@@ -2691,7 +2692,7 @@ test('runChatMessagesWithOutcome labels a regenerated draft unconfirmed when fol
     });
 
     const response = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [
             { role: 'user', content: 'What is the current Node.js LTS?' },
         ],
@@ -2741,7 +2742,7 @@ test('runChatMessagesWithOutcome skips review loop when enabled but maxIteration
     });
 
     const response = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'Summarize this.' }],
         conversationSnapshot: 'Summarize this.',
     });
@@ -2807,7 +2808,7 @@ test('runChatMessagesWithOutcome falls back to reviewed workflow behavior for un
     });
 
     const response = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'Summarize this.' }],
         conversationSnapshot: 'Summarize this.',
     });
@@ -2869,7 +2870,7 @@ test('runChatMessagesWithOutcome reserves Balanced recovery capacity without rai
     });
 
     const chatOutcome = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'Summarize this.' }],
         conversationSnapshot: 'Summarize this.',
     });
@@ -2930,7 +2931,7 @@ test('runChatMessagesWithOutcome forwards profile-owned review prompt config and
     });
 
     const chatOutcome = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'Summarize this.' }],
         conversationSnapshot: 'Summarize this.',
     });
@@ -3022,7 +3023,7 @@ test('runChatMessagesWithOutcome forwards planner seams into workflow runtime fo
     });
 
     const response = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'Summarize this.' }],
         conversationSnapshot: 'Summarize this.',
         plannerStepRequest: {
@@ -3206,7 +3207,7 @@ test('runChatMessagesWithOutcome executes fast workflow mode as minimal workflow
     });
 
     const response = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'Summarize this.' }],
         conversationSnapshot: 'Summarize this.',
     });
@@ -3287,7 +3288,7 @@ test('runChatMessagesWithOutcome handles surfaced no-generation reasons without 
         });
 
         const response = await chatService.runChatMessagesWithOutcome({
-            contextEnvelope: TEST_CONTEXT_ENVELOPE,
+            ...TEST_CHAT_CONTEXT,
             messages: [{ role: 'user', content: 'Summarize this.' }],
             conversationSnapshot: 'Summarize this.',
         });
@@ -3364,7 +3365,7 @@ test('runChatMessagesWithOutcome uses one bounded fallback for an unmapped no-ge
     });
 
     const response = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'Answer this without retrieval.' }],
         conversationSnapshot: 'Answer this without retrieval.',
     });
@@ -3474,7 +3475,7 @@ test('runChatMessagesWithOutcome handles internal no-generation reasons with fal
         });
 
         const response = await chatService.runChatMessagesWithOutcome({
-            contextEnvelope: TEST_CONTEXT_ENVELOPE,
+            ...TEST_CHAT_CONTEXT,
             messages: [{ role: 'user', content: 'Summarize this.' }],
             conversationSnapshot: 'Summarize this.',
         });
@@ -3568,7 +3569,7 @@ test('runChatMessagesWithOutcome preserves no-generation lineage when fallback r
     });
 
     const response = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'Summarize this.' }],
         conversationSnapshot: 'Summarize this.',
     });
@@ -3687,7 +3688,7 @@ test('runChatMessagesWithOutcome attributes a failed workflow route to the actua
                 },
             }) satisfies RunBoundedReviewWorkflowResult,
     }).runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'Explain the failure.' }],
         conversationSnapshot: 'Explain the failure.',
         model: 'gpt-5.6-luna',
@@ -3796,7 +3797,7 @@ test('runChatMessagesWithOutcome keeps original profile distinct from the succes
                 },
             }) satisfies RunBoundedReviewWorkflowResult,
     }).runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'Answer with fallback.' }],
         conversationSnapshot: 'Answer with fallback.',
         executionContext: {
@@ -3978,19 +3979,19 @@ test('runChatMessagesWithOutcome keeps temporary route receipts while attributin
     });
 
     const firstAutomatic = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'Answer automatically.' }],
         conversationSnapshot: 'Answer automatically.',
     });
     assertMessageOutcome(firstAutomatic);
     const secondAutomatic = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'Answer automatically again.' }],
         conversationSnapshot: 'Answer automatically again.',
     });
     assertMessageOutcome(secondAutomatic);
     const explicitlySelected = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'Use OpenAI explicitly.' }],
         conversationSnapshot: 'Use OpenAI explicitly.',
         routingRequest: {
@@ -4160,7 +4161,7 @@ test('runChatMessagesWithOutcome keeps no-generation surfaced when execution pol
     });
 
     const response = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'Summarize this.' }],
         conversationSnapshot: 'Summarize this.',
         ExecutionContract,
@@ -4221,7 +4222,7 @@ test('runChatMessagesWithOutcome surfaces no-generation when direct generation r
     });
 
     const response = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'Summarize this.' }],
         conversationSnapshot: 'Summarize this.',
     });
@@ -4326,7 +4327,7 @@ test('runChatMessagesWithOutcome keeps workflow execution policy gated by the ex
         });
 
         const response = await chatService.runChatMessagesWithOutcome({
-            contextEnvelope: TEST_CONTEXT_ENVELOPE,
+            ...TEST_CHAT_CONTEXT,
             messages: [{ role: 'user', content: 'Summarize this.' }],
             conversationSnapshot: 'Summarize this.',
             ExecutionContract,
@@ -4423,7 +4424,7 @@ test('runChatMessagesWithOutcome records workflow mode decision in metadata and 
     });
 
     const response = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'Summarize this.' }],
         conversationSnapshot: 'Summarize this.',
     });
@@ -4466,7 +4467,7 @@ test('runChatMessagesWithOutcome accepts bounded workflow escalation request wit
     });
 
     const response = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'Summarize this.' }],
         conversationSnapshot: 'Summarize this.',
         workflowModeEscalationRequest: {
@@ -4530,7 +4531,7 @@ test('runChatMessagesWithOutcome emits schema-safe workflow metadata bounds unde
     });
 
     const response = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'Summarize this.' }],
         conversationSnapshot: 'Summarize this.',
     });
@@ -4600,7 +4601,7 @@ test('runChatMessagesWithOutcome integrates advisory TrustGraph evidence into me
     });
 
     const response = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'What changed?' }],
         conversationSnapshot: 'What changed?',
         executionContractTrustGraphContext: {
@@ -4722,7 +4723,7 @@ test('runChatMessagesWithOutcome trustgraph ON/OFF does not change local executi
         });
 
         return await chatService.runChatMessagesWithOutcome({
-            contextEnvelope: TEST_CONTEXT_ENVELOPE,
+            ...TEST_CHAT_CONTEXT,
             messages: [{ role: 'user', content: 'What changed?' }],
             conversationSnapshot: 'What changed?',
             ...(enabled && {
@@ -4815,7 +4816,7 @@ test('runChatMessagesWithOutcome preserves local response authority when TrustGr
     });
 
     const response = await chatService.runChatMessagesWithOutcome({
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
         messages: [{ role: 'user', content: 'What changed?' }],
         conversationSnapshot: 'What changed?',
         ExecutionContract,
@@ -4889,7 +4890,7 @@ test('runChatMessagesWithOutcome surfaces workflow terminal react outcome as ter
     const result = await chatService.runChatMessagesWithOutcome({
         messages: [{ role: 'user', content: 'React only' }],
         conversationSnapshot: 'React only',
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
     });
 
     assert.equal(result.kind, 'terminal_action');
@@ -4935,7 +4936,7 @@ test('runChatMessagesWithOutcome surfaces workflow terminal ignore outcome as te
     const result = await chatService.runChatMessagesWithOutcome({
         messages: [{ role: 'user', content: 'Ignore this' }],
         conversationSnapshot: 'Ignore this',
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
     });
 
     assert.equal(result.kind, 'terminal_action');
@@ -4983,7 +4984,7 @@ test('runChatMessagesWithOutcome surfaces workflow terminal image outcome as ter
     const result = await chatService.runChatMessagesWithOutcome({
         messages: [{ role: 'user', content: 'Generate image' }],
         conversationSnapshot: 'Generate image',
-        contextEnvelope: TEST_CONTEXT_ENVELOPE,
+        ...TEST_CHAT_CONTEXT,
     });
 
     assert.equal(result.kind, 'terminal_action');
