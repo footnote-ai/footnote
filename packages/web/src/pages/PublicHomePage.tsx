@@ -208,8 +208,8 @@ const PublicHomePage = (): JSX.Element => {
                                     Prepared example
                                 </span>
                                 <p className="public-home__example-details">
-                                    A full response trace isn't available for
-                                    this example.
+                                    This example uses a saved answer, so there's
+                                    no live trace to inspect.
                                 </p>
                             </div>
                             <ResponseCarousel

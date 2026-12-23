@@ -284,7 +284,7 @@ test('homepage projects prepared metadata through the canonical footnote', async
     assert.match(pageSource, /Prepared example/);
     assert.match(
         pageSource,
-        /A full response trace isn't available for\s*this example\./
+        /This example uses a saved answer, so there's\s*no live trace to inspect\./
     );
     assert.match(pageSource, /<CanonicalResponseFootnote/);
     assert.match(
