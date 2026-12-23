@@ -11,6 +11,7 @@ import { strict as assert } from 'node:assert';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import yaml from 'js-yaml';
 
 import {
     ApiErrorResponseSchema,
@@ -88,6 +89,72 @@ const authoredChatOpenApiSource = fs.readFileSync(
     path.join(repoRoot, 'docs/api/openapi/chat.yaml'),
     'utf-8'
 );
+
+type OpenApiMapping = Record<string, unknown>;
+
+const asOpenApiMapping = (value: unknown, label: string): OpenApiMapping => {
+    assert.ok(
+        typeof value === 'object' && value !== null && !Array.isArray(value),
+        `${label} must be a YAML mapping`
+    );
+    return value as OpenApiMapping;
+};
+
+const parseOpenApiSchemas = (source: string): OpenApiMapping => {
+    const document = asOpenApiMapping(yaml.load(source), 'OpenAPI document');
+    const components = asOpenApiMapping(
+        document.components,
+        'OpenAPI components'
+    );
+    return asOpenApiMapping(components.schemas, 'OpenAPI component schemas');
+};
+
+const asOpenApiStringArray = (value: unknown, label: string): string[] => {
+    assert.ok(Array.isArray(value), `${label} must be an array`);
+    assert.ok(
+        value.every((entry: unknown) => typeof entry === 'string'),
+        `${label} must contain only strings`
+    );
+    return value as string[];
+};
+
+const assertSameStringEnum = (
+    actualValue: unknown,
+    expectedValues: readonly string[],
+    label: string
+): void => {
+    const actualValues = asOpenApiStringArray(actualValue, `${label}.enum`);
+    assert.equal(
+        new Set(actualValues).size,
+        actualValues.length,
+        `${label}.enum must not contain duplicate values`
+    );
+    assert.deepEqual(
+        [...actualValues].sort(),
+        [...expectedValues].sort(),
+        `${label}.enum must match the expected values`
+    );
+};
+
+const assertOpenApiArrayEnum = (
+    value: unknown,
+    expectedValues: readonly string[],
+    label: string
+): void => {
+    const schema = asOpenApiMapping(value, label);
+    assert.equal(schema.type, 'array', `${label} must be an array`);
+    const items = asOpenApiMapping(schema.items, `${label}.items`);
+    assert.equal(items.type, 'string', `${label}.items must be strings`);
+    assertSameStringEnum(items.enum, expectedValues, `${label}.items`);
+};
+
+const getOpenApiProperties = (
+    schemas: OpenApiMapping,
+    schemaName: string
+): OpenApiMapping => {
+    const schema = asOpenApiMapping(schemas[schemaName], schemaName);
+    return asOpenApiMapping(schema.properties, `${schemaName}.properties`);
+};
 
 test('account session schemas accept only the three public session states', () => {
     assert.equal(
@@ -1262,36 +1329,79 @@ test('workflow cost schema preserves completeness and accepts historical cost re
     assert.deepEqual(cost?.costIncompleteReasons, ['unpriced_model']);
 });
 
-test('authored workflow cost contract includes the optional Zod completeness fields', () => {
-    for (const field of [
-        'costCompleteness',
-        'costAppliedRules',
-        'costIncompleteReasons',
-    ]) {
-        assert.equal(
-            authoredChatOpenApiSource.match(new RegExp(`^\\s+${field}:`, 'gm'))
-                ?.length,
-            3,
-            `${field} must appear in Attempt, routing-attempt, and Step costs`
-        );
-    }
-    for (const value of [
-        'complete',
-        'partial',
-        'unknown',
+test('workflow cost OpenAPI schemas preserve optional completeness fields', () => {
+    const schemas = parseOpenApiSchemas(authoredChatOpenApiSource);
+    const costOwners = [
+        'WorkflowAttemptRecord',
+        'WorkflowAttemptRoutingRecord',
+        'WorkflowStepRecord',
+    ] as const;
+    const completenessValues = ['complete', 'partial', 'unknown'] as const;
+    const appliedRules = [
         'prompt_cache_read_discount',
         'prompt_cache_write_multiplier',
         'gpt_5_6_long_context_input_multiplier',
         'gpt_5_6_long_context_output_multiplier',
+    ] as const;
+    const incompleteReasons = [
         'unpriced_model',
         'cached_input_tokens_unavailable',
         'cache_write_tokens_unavailable',
+        'cache_write_tier_unavailable',
         'invalid_input_token_breakdown',
         'provider_usage_unavailable',
-    ]) {
-        assert.ok(
-            authoredChatOpenApiSource.includes(value),
-            `${value} is documented`
+    ] as const;
+
+    for (const schemaName of costOwners) {
+        const properties = getOpenApiProperties(schemas, schemaName);
+        const cost = asOpenApiMapping(
+            properties.cost,
+            `${schemaName}.properties.cost`
+        );
+        const costProperties = asOpenApiMapping(
+            cost.properties,
+            `${schemaName}.properties.cost.properties`
+        );
+        const requiredFields = asOpenApiStringArray(
+            cost.required,
+            `${schemaName}.properties.cost.required`
+        );
+
+        for (const field of [
+            'costCompleteness',
+            'costAppliedRules',
+            'costIncompleteReasons',
+        ]) {
+            assert.ok(
+                Object.hasOwn(costProperties, field),
+                `${schemaName}.cost must define ${field}`
+            );
+            assert.equal(
+                requiredFields.includes(field),
+                false,
+                `${schemaName}.cost.${field} must remain optional`
+            );
+        }
+
+        const completeness = asOpenApiMapping(
+            costProperties.costCompleteness,
+            `${schemaName}.cost.costCompleteness`
+        );
+        assert.equal(completeness.type, 'string');
+        assertSameStringEnum(
+            completeness.enum,
+            completenessValues,
+            `${schemaName}.cost.costCompleteness`
+        );
+        assertOpenApiArrayEnum(
+            costProperties.costAppliedRules,
+            appliedRules,
+            `${schemaName}.cost.costAppliedRules`
+        );
+        assertOpenApiArrayEnum(
+            costProperties.costIncompleteReasons,
+            incompleteReasons,
+            `${schemaName}.cost.costIncompleteReasons`
         );
     }
 });
@@ -3229,20 +3339,44 @@ test('internal image schema enums stay aligned with the shared model registry', 
     assert.deepEqual(responseImageOptions, [...internalImageRenderModels]);
 });
 
-test('openapi internal image enums stay aligned with the shared model registry', () => {
-    const normalizedOpenApiSource = openApiSource.replace(/\s+/g, ' ');
-    const buildEnumPattern = (values: readonly string[]) =>
-        `enum:\\s*\\[\\s*${values.map((value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join(',\\s*')}\\s*,?\\s*\\]`;
+test('OpenAPI internal image request and artifact enums match the model registry', () => {
+    const schemas = parseOpenApiSchemas(openApiSource);
+    const modelFields = [
+        {
+            schemaName: 'InternalImageGenerateTaskRequest',
+            propertyName: 'textModel',
+            expectedValues: internalImageTextModels,
+        },
+        {
+            schemaName: 'InternalImageGenerateTaskRequest',
+            propertyName: 'imageModel',
+            expectedValues: internalImageRenderModels,
+        },
+        {
+            schemaName: 'InternalImageArtifact',
+            propertyName: 'textModel',
+            expectedValues: internalImageTextModels,
+        },
+        {
+            schemaName: 'InternalImageArtifact',
+            propertyName: 'imageModel',
+            expectedValues: internalImageRenderModels,
+        },
+    ] as const;
 
-    const textEnumMatches = normalizedOpenApiSource.match(
-        new RegExp(buildEnumPattern(internalImageTextModels), 'g')
-    );
-    const imageEnumMatches = normalizedOpenApiSource.match(
-        new RegExp(buildEnumPattern(internalImageRenderModels), 'g')
-    );
-
-    assert.ok((textEnumMatches?.length ?? 0) >= 2);
-    assert.ok((imageEnumMatches?.length ?? 0) >= 2);
+    for (const { schemaName, propertyName, expectedValues } of modelFields) {
+        const properties = getOpenApiProperties(schemas, schemaName);
+        const property = asOpenApiMapping(
+            properties[propertyName],
+            `${schemaName}.properties.${propertyName}`
+        );
+        assert.equal(property.type, 'string');
+        assertSameStringEnum(
+            property.enum,
+            expectedValues,
+            `${schemaName}.properties.${propertyName}`
+        );
+    }
 });
 
 test('internal image schema validator stays assignable to shared contract types', () => {
