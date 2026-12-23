@@ -1122,21 +1122,6 @@ export type RunChatMessagesResult =
           generationDurationMs: number;
       };
 
-type RunChatMessagesLegacyResult = {
-    message: string;
-    metadata: ResponseMetadata;
-    answerProvenanceEligible: boolean;
-    generationDurationMs: number;
-    finalToolExecutionTelemetry?: FinalToolExecutionTelemetry;
-};
-
-type RunChatMessagesCompatibilityInput = Omit<
-    RunChatMessagesInput,
-    'contextEnvelope'
-> & {
-    contextEnvelope?: ConversationContextEnvelope;
-};
-
 /**
  * Builds the shared chat workflow used by HTTP callers today and future
  * internal callers later. The output intentionally matches `PostChatResponse`
@@ -2813,49 +2798,6 @@ export const createChatService = ({
         };
     };
 
-    const runChatMessages = async (
-        input: RunChatMessagesCompatibilityInput
-    ): Promise<RunChatMessagesLegacyResult> => {
-        // Compatibility seam for older internal/test callers that invoke
-        // runChatMessages directly without orchestrator-owned context assembly.
-        const compatibilityEnvelope: ConversationContextEnvelope =
-            input.contextEnvelope ?? {
-                participants: [],
-                turns: [],
-                diagnostics: {
-                    surface: 'web',
-                    totalInputMessages: 0,
-                    projectedMessageCount: 0,
-                    trimmedMessageCount: 0,
-                    sanitizedTimestampCount: 0,
-                    projectedSpeakerLabelCount: 0,
-                },
-            };
-        const result = await runChatMessagesWithOutcome({
-            ...input,
-            contextEnvelope: compatibilityEnvelope,
-        });
-        if (
-            result.kind !== 'message' ||
-            result.message === undefined ||
-            result.metadata === undefined
-        ) {
-            throw new Error(
-                'runChatMessages received terminal action outcome; use runChatMessagesWithOutcome for action-aware orchestration.'
-            );
-        }
-
-        return {
-            message: result.message,
-            metadata: result.metadata,
-            answerProvenanceEligible: result.answerProvenanceEligible,
-            generationDurationMs: result.generationDurationMs,
-            ...(result.finalToolExecutionTelemetry !== undefined && {
-                finalToolExecutionTelemetry: result.finalToolExecutionTelemetry,
-            }),
-        };
-    };
-
     const runChat = async ({
         question,
     }: RunChatInput): Promise<PostChatResponse> => {
@@ -2926,7 +2868,6 @@ export const createChatService = ({
 
     return {
         runChat,
-        runChatMessages,
         runChatMessagesWithOutcome,
     };
 };
