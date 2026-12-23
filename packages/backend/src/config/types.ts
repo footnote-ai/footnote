@@ -246,6 +246,13 @@ export type RuntimeConfig = {
                 /** Timeout budget for reverse-image provider requests. */
                 providerTimeoutMs: number;
             };
+            /** Bounded resource settings for Discord plain-text attachment reads. */
+            discordTextAttachments: {
+                maxFiles: number;
+                maxFileBytes: number;
+                maxTotalBytes: number;
+                timeoutMs: number;
+            };
         };
     };
     executionContractTrustGraph: {

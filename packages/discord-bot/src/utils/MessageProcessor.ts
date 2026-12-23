@@ -630,7 +630,7 @@ export class MessageProcessor {
         );
         if (notices.length === 0) return null;
 
-        return `Attachment note: ${notices.join(' ')} Readable formats are UTF-8 .txt, .md/.markdown, .csv/.tsv, .json/.jsonl/.ndjson, .yaml/.yml, .toml, .ini/.conf, .log, and .xml; limits are 64 KiB per file, five text files, and 128 KiB combined.`;
+        return `Attachment note: ${notices.join(' ')} Readable text formats are UTF-8 .txt, .md/.markdown, .csv/.tsv, .json/.jsonl/.ndjson, .yaml/.yml, .toml, .ini/.conf, .log, and .xml.`;
     }
 
     /**

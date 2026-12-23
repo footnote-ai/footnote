@@ -1329,6 +1329,9 @@ export const createChatOrchestrator = ({
                     internalImageDescriptionTaskService,
                 imageContextStore: conversationImageContextStore,
                 logger: chatOrchestratorLogger,
+                discordTextAttachmentLimits:
+                    runtimeConfig.chatWorkflow.contextIntegrations
+                        .discordTextAttachments,
             });
         const reverseImageSearchProviderMode =
             runtimeConfig.chatWorkflow.contextIntegrations.reverseImageSearch

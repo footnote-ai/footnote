@@ -32,10 +32,12 @@ export type DiscordTextAttachmentResult =
           reason: DiscordTextAttachmentFailure;
       };
 
-const MAX_TEXT_ATTACHMENTS = 5;
-const MAX_ATTACHMENT_BYTES = 64 * 1024;
-const MAX_TOTAL_TEXT_BYTES = 128 * 1024;
-const DOWNLOAD_TIMEOUT_MS = 8_000;
+export type DiscordTextAttachmentReadLimits = Readonly<{
+    maxFiles: number;
+    maxFileBytes: number;
+    maxTotalBytes: number;
+    timeoutMs: number;
+}>;
 
 const SUPPORTED_TEXT_EXTENSIONS = new Set([
     '.txt',
@@ -131,18 +133,18 @@ const isDiscordCdnUrl = (rawUrl: string): URL | null => {
     }
 };
 
-const readBoundedResponse = async (response: Response): Promise<Buffer> => {
+const readBoundedResponse = async (
+    response: Response,
+    maxBytes: number
+): Promise<Buffer> => {
     const contentLength = Number(response.headers.get('content-length'));
-    if (
-        Number.isFinite(contentLength) &&
-        contentLength > MAX_ATTACHMENT_BYTES
-    ) {
+    if (Number.isFinite(contentLength) && contentLength > maxBytes) {
         throw new RangeError('Attachment response exceeded the read limit.');
     }
 
     if (!response.body) {
         const bytes = Buffer.from(await response.arrayBuffer());
-        if (bytes.byteLength > MAX_ATTACHMENT_BYTES) {
+        if (bytes.byteLength > maxBytes) {
             throw new RangeError(
                 'Attachment response exceeded the read limit.'
             );
@@ -158,7 +160,7 @@ const readBoundedResponse = async (response: Response): Promise<Buffer> => {
             const next = await reader.read();
             if (next.done) break;
             byteLength += next.value.byteLength;
-            if (byteLength > MAX_ATTACHMENT_BYTES) {
+            if (byteLength > maxBytes) {
                 await reader.cancel();
                 throw new RangeError(
                     'Attachment response exceeded the read limit.'
@@ -175,7 +177,8 @@ const readBoundedResponse = async (response: Response): Promise<Buffer> => {
 const readOneAttachment = async (
     attachment: DiscordTextAttachmentInput,
     fetcher: typeof fetch,
-    signal: AbortSignal
+    signal: AbortSignal,
+    maxBytes: number
 ): Promise<DiscordTextAttachmentResult> => {
     const url = isDiscordCdnUrl(attachment.url);
     if (!url) {
@@ -199,7 +202,7 @@ const readOneAttachment = async (
                 reason: 'download_failed',
             };
         }
-        const bytes = await readBoundedResponse(response);
+        const bytes = await readBoundedResponse(response, maxBytes);
         let text: string;
         try {
             text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
@@ -247,12 +250,16 @@ const readOneAttachment = async (
 
 /**
  * Reads Discord CDN text files and returns an outcome for each input attachment.
- * It never logs, persists, or returns more than 128 KiB of decoded UTF-8 text.
+ * It never logs or persists content and applies caller-provided bounded read limits.
  */
 export const readDiscordTextAttachments = async (
     input: readonly DiscordTextAttachmentInput[],
-    fetcher: typeof fetch = fetch
+    options: {
+        fetcher?: typeof fetch;
+        limits: DiscordTextAttachmentReadLimits;
+    }
 ): Promise<DiscordTextAttachmentResult[]> => {
+    const { fetcher = fetch, limits } = options;
     const results: Array<DiscordTextAttachmentResult | undefined> = new Array(
         input.length
     );
@@ -279,8 +286,8 @@ export const readDiscordTextAttachments = async (
         }
     });
 
-    const selected = candidates.slice(0, MAX_TEXT_ATTACHMENTS);
-    for (const candidate of candidates.slice(MAX_TEXT_ATTACHMENTS)) {
+    const selected = candidates.slice(0, limits.maxFiles);
+    for (const candidate of candidates.slice(limits.maxFiles)) {
         results[candidate.inputIndex] = {
             index: candidate.attachment.index,
             status: 'rejected',
@@ -289,12 +296,17 @@ export const readDiscordTextAttachments = async (
     }
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), DOWNLOAD_TIMEOUT_MS);
+    const timeout = setTimeout(() => controller.abort(), limits.timeoutMs);
     let reads: DiscordTextAttachmentResult[];
     try {
         reads = await Promise.all(
             selected.map(({ attachment }) =>
-                readOneAttachment(attachment, fetcher, controller.signal)
+                readOneAttachment(
+                    attachment,
+                    fetcher,
+                    controller.signal,
+                    limits.maxFileBytes
+                )
             )
         );
     } finally {
@@ -305,7 +317,7 @@ export const readDiscordTextAttachments = async (
     reads.forEach((result, selectedIndex) => {
         const candidate = selected[selectedIndex]!;
         if (result.status === 'read') {
-            if (totalBytes + result.byteLength > MAX_TOTAL_TEXT_BYTES) {
+            if (totalBytes + result.byteLength > limits.maxTotalBytes) {
                 results[candidate.inputIndex] = {
                     index: result.index,
                     status: 'rejected',

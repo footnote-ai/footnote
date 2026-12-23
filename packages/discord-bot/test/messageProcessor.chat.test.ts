@@ -1252,7 +1252,7 @@ test('processMessage sends an explicit notice for an unread Discord text attachm
     }
 
     assert.deepEqual(sentMessages, [
-        'Attachment note: Discord attachment 1 could not be read: The text attachment could not be downloaded. Readable formats are UTF-8 .txt, .md/.markdown, .csv/.tsv, .json/.jsonl/.ndjson, .yaml/.yml, .toml, .ini/.conf, .log, and .xml; limits are 64 KiB per file, five text files, and 128 KiB combined.',
+        'Attachment note: Discord attachment 1 could not be read: The text attachment could not be downloaded. Readable text formats are UTF-8 .txt, .md/.markdown, .csv/.tsv, .json/.jsonl/.ndjson, .yaml/.yml, .toml, .ini/.conf, .log, and .xml.',
     ]);
 });
 
@@ -1282,7 +1282,7 @@ test('getDiscordAttachmentNotice names unsupported video without response metada
     );
 
     assert.match(notice ?? '', /Video attachments are unsupported/u);
-    assert.match(notice ?? '', /64 KiB per file/u);
+    assert.match(notice ?? '', /Readable text formats are UTF-8/u);
 });
 
 test('buildChatRequestFromMessage sends raw conversation without bot-side identity guard', async () => {

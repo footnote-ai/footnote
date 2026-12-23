@@ -8,8 +8,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { PostInternalImageDescriptionTaskResponse } from '@footnote/contracts/web';
+import { buildServiceSections } from '../src/config/sections/services.js';
 import { createFileScanningContextStepExecutor } from '../src/services/contextIntegrations/fileScanning/fileScanningContextStepExecutor.js';
 import { ConversationImageContextStore } from '../src/services/contextIntegrations/fileScanning/conversationImageContextStore.js';
+import type { DiscordTextAttachmentReadLimits } from '../src/services/contextIntegrations/fileScanning/discordTextAttachmentReader.js';
 import { createReverseImageSearchContextStepExecutor } from '../src/services/contextIntegrations/reverseImageSearch/reverseImageSearchContextStepExecutor.js';
 import type { ContextStepExecutorInput } from '../src/services/workflowCore/reviewedChatWorkflow.js';
 
@@ -18,6 +20,24 @@ const attachment = {
     kind: 'image',
     url: 'https://images.test/a',
     contentType: 'image/png',
+};
+const defaultDiscordTextAttachmentLimits = buildServiceSections(
+    {},
+    () => undefined
+).chatWorkflow.contextIntegrations.discordTextAttachments;
+type FileScanningExecutorOptions = Omit<
+    Parameters<typeof createFileScanningContextStepExecutor>[0],
+    'discordTextAttachmentLimits'
+> & { discordTextAttachmentLimits?: DiscordTextAttachmentReadLimits };
+const createFileScanningExecutor = (options: FileScanningExecutorOptions) => {
+    const {
+        discordTextAttachmentLimits = defaultDiscordTextAttachmentLimits,
+        ...executorOptions
+    } = options;
+    return createFileScanningContextStepExecutor({
+        ...executorOptions,
+        discordTextAttachmentLimits,
+    });
 };
 const request = (
     latestUserInput: string,
@@ -48,7 +68,7 @@ test('reads bounded Discord plain text as untrusted file-scan evidence', async (
     const attachmentUrl =
         'https://cdn.discordapp.com/attachments/123/456/meeting-notes.txt';
     let fetchCalls = 0;
-    const executor = createFileScanningContextStepExecutor({
+    const executor = createFileScanningExecutor({
         logger: { warn: () => undefined },
         textAttachmentFetcher: async () => {
             fetchCalls += 1;
@@ -90,11 +110,141 @@ test('reads bounded Discord plain text as untrusted file-scan evidence', async (
     ]);
 });
 
+test('uses configured Discord file-count and per-file limits in failure evidence', async () => {
+    const urls = [
+        'https://cdn.discordapp.com/attachments/123/470/oversized.txt',
+        'https://cdn.discordapp.com/attachments/123/471/extra.txt',
+    ];
+    let fetchCalls = 0;
+    const executor = createFileScanningExecutor({
+        discordTextAttachmentLimits: {
+            maxFiles: 1,
+            maxFileBytes: 3,
+            maxTotalBytes: 8,
+            timeoutMs: 1000,
+        },
+        logger: { warn: () => undefined },
+        textAttachmentFetcher: async () => {
+            fetchCalls += 1;
+            return new Response('four');
+        },
+    });
+
+    const result = await executor(
+        request(
+            'Read these synthetic files.',
+            urls.map((url) => ({
+                kind: 'file',
+                url,
+                contentType: 'text/plain',
+            })),
+            'discord'
+        )
+    );
+
+    assert.equal(fetchCalls, 1);
+    assert.ok(result.outcome === 'executed');
+    assert.deepEqual(
+        result.sources?.map((source) => source.snippet),
+        [
+            'Could not read: The text attachment exceeded the per-file limit of 3 bytes.',
+            'Could not read: This message exceeds the configured limit of 1 text attachment.',
+        ]
+    );
+});
+
+test('uses the configured combined byte limit for accepted text evidence', async () => {
+    const urls = [
+        'https://cdn.discordapp.com/attachments/123/472/first.txt',
+        'https://cdn.discordapp.com/attachments/123/473/second.txt',
+    ];
+    const executor = createFileScanningExecutor({
+        discordTextAttachmentLimits: {
+            maxFiles: 2,
+            maxFileBytes: 4,
+            maxTotalBytes: 3,
+            timeoutMs: 1000,
+        },
+        logger: { warn: () => undefined },
+        textAttachmentFetcher: async (input) =>
+            new Response(String(input) === urls[0] ? 'ab' : 'cd'),
+    });
+
+    const result = await executor(
+        request(
+            'Read these synthetic files.',
+            urls.map((url) => ({
+                kind: 'file',
+                url,
+                contentType: 'text/plain',
+            })),
+            'discord'
+        )
+    );
+
+    assert.ok(result.outcome === 'executed');
+    assert.match(result.evidence?.content[0] ?? '', /ab/u);
+    assert.match(
+        result.sources?.[1]?.snippet ?? '',
+        /combined limit of 3 bytes/u
+    );
+    assert.doesNotMatch(result.evidence?.content.join('\n') ?? '', /cd/u);
+});
+
+test('aborts Discord text attachment reads at the configured timeout', async () => {
+    let observedAbort = false;
+    const executor = createFileScanningExecutor({
+        discordTextAttachmentLimits: {
+            maxFiles: 1,
+            maxFileBytes: 10,
+            maxTotalBytes: 10,
+            timeoutMs: 20,
+        },
+        logger: { warn: () => undefined },
+        textAttachmentFetcher: (_input, init) => {
+            const signal = init?.signal;
+            if (!signal) return Promise.reject(new Error('missing signal'));
+            return new Promise<Response>((_resolve, reject) => {
+                const onAbort = () => {
+                    observedAbort = true;
+                    reject(new Error('synthetic fetch aborted'));
+                };
+                if (signal.aborted) {
+                    onAbort();
+                } else {
+                    signal.addEventListener('abort', onAbort, { once: true });
+                }
+            });
+        },
+    });
+
+    const result = await executor(
+        request(
+            'Read this synthetic file.',
+            [
+                {
+                    kind: 'file',
+                    url: 'https://cdn.discordapp.com/attachments/123/474/slow.txt',
+                    contentType: 'text/plain',
+                },
+            ],
+            'discord'
+        )
+    );
+
+    assert.equal(observedAbort, true);
+    assert.ok(result.outcome === 'executed');
+    assert.match(
+        result.sources?.[0]?.snippet ?? '',
+        /could not be downloaded/u
+    );
+});
+
 test('preserves image context without caching Discord text', async () => {
     let imageCalls = 0;
     const store = new ConversationImageContextStore();
     const text = 'Synthetic attachment content should not be retained.';
-    const executor = createFileScanningContextStepExecutor({
+    const executor = createFileScanningExecutor({
         imageContextStore: store,
         logger: { warn: () => undefined },
         imageDescriptionTaskService: {
@@ -160,7 +310,7 @@ test('preserves image context without caching Discord text', async () => {
 
 test('reports unsupported Discord video as unread without downloading it', async () => {
     let fetchCalls = 0;
-    const executor = createFileScanningContextStepExecutor({
+    const executor = createFileScanningExecutor({
         logger: { warn: () => undefined },
         textAttachmentFetcher: async () => {
             fetchCalls += 1;
@@ -204,7 +354,7 @@ test('reports rejected and failed Discord text attachment reads', async () => {
         'https://cdn.discordapp.com/attachments/123/458/oversized.txt';
     const failedUrl =
         'https://cdn.discordapp.com/attachments/123/459/unavailable.txt';
-    const executor = createFileScanningContextStepExecutor({
+    const executor = createFileScanningExecutor({
         logger: { warn: () => undefined },
         textAttachmentFetcher: async (input) => {
             if (String(input) === oversizedUrl) {
@@ -229,7 +379,7 @@ test('reports rejected and failed Discord text attachment reads', async () => {
     assert.deepEqual(
         result.sources?.map((source) => source.snippet),
         [
-            'Could not read: The text attachment exceeded the 64 KiB per-file limit.',
+            'Could not read: The text attachment exceeded the per-file limit of 64 KiB.',
             'Could not read: The text attachment could not be downloaded.',
         ]
     );
@@ -242,7 +392,7 @@ test('enforces the aggregate byte, file-count, and UTF-8 limits', async () => {
             `https://cdn.discordapp.com/attachments/123/46${index}/notes-${index + 1}.txt`
     );
     let fetchCalls = 0;
-    const executor = createFileScanningContextStepExecutor({
+    const executor = createFileScanningExecutor({
         logger: { warn: () => undefined },
         textAttachmentFetcher: async (input) => {
             fetchCalls += 1;
@@ -274,16 +424,16 @@ test('enforces the aggregate byte, file-count, and UTF-8 limits', async () => {
             ?.filter((source) => source.snippet?.startsWith('Could not read:'))
             .map((source) => source.snippet),
         [
-            'Could not read: The text attachments exceeded the 128 KiB combined limit.',
+            'Could not read: The text attachments exceeded the combined limit of 128 KiB.',
             'Could not read: The attachment was not valid UTF-8 text.',
-            'Could not read: Only five text attachments are read per Discord message.',
+            'Could not read: This message exceeds the configured limit of 5 text attachments.',
         ]
     );
 });
 
 test('reuses a bounded scan without another provider call; explicit refresh scans current bytes', async () => {
     let providerCalls = 0;
-    const executor = createFileScanningContextStepExecutor({
+    const executor = createFileScanningExecutor({
         imageContextStore: new ConversationImageContextStore(),
         logger: { warn: () => undefined },
         imageDescriptionTaskService: {
@@ -350,7 +500,7 @@ test('reuses a bounded scan without another provider call; explicit refresh scan
 test('does not guess among two images or rescan when original bytes are not attached', async () => {
     let providerCalls = 0;
     const store = new ConversationImageContextStore();
-    const executor = createFileScanningContextStepExecutor({
+    const executor = createFileScanningExecutor({
         imageContextStore: store,
         logger: { warn: () => undefined },
         imageDescriptionTaskService: {
@@ -476,7 +626,7 @@ test('reverse-search sources reuse in the same conversation without provider res
 
 test('failed image scanning remains fail-open and is not retained as usable context', async () => {
     let providerCalls = 0;
-    const executor = createFileScanningContextStepExecutor({
+    const executor = createFileScanningExecutor({
         imageContextStore: new ConversationImageContextStore(),
         logger: { warn: () => undefined },
         imageDescriptionTaskService: {
@@ -516,7 +666,7 @@ test('expired context is reported and never triggers a provider rescan by itself
         },
         now: Date.now() - 24 * 60 * 60 * 1000 - 1,
     });
-    const executor = createFileScanningContextStepExecutor({
+    const executor = createFileScanningExecutor({
         imageContextStore: store,
         logger: { warn: () => undefined },
         imageDescriptionTaskService: {

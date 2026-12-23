@@ -33,6 +33,7 @@ import {
 } from './conversationImageContextStore.js';
 import {
     readDiscordTextAttachments,
+    type DiscordTextAttachmentReadLimits,
     type DiscordTextAttachmentFailure,
     type DiscordTextAttachmentResult,
 } from './discordTextAttachmentReader.js';
@@ -45,6 +46,7 @@ type CreateFileScanningContextStepExecutorOptions = {
     imageDescriptionTaskService?: InternalImageDescriptionTaskService | null;
     imageContextStore?: ConversationImageContextStore;
     logger: FileScanningExecutorLogger;
+    discordTextAttachmentLimits: DiscordTextAttachmentReadLimits;
     textAttachmentFetcher?: typeof fetch;
 };
 
@@ -54,6 +56,7 @@ export const createFileScanningContextStepExecutor = ({
     imageDescriptionTaskService,
     imageContextStore,
     logger,
+    discordTextAttachmentLimits,
     textAttachmentFetcher = fetch,
 }: CreateFileScanningContextStepExecutorOptions): ContextStepExecutor => {
     const execute: ContextStepExecutor = async (
@@ -123,7 +126,10 @@ export const createFileScanningContextStepExecutor = ({
                       url: attachment.url,
                       contentType: attachment.contentType,
                   })),
-                  textAttachmentFetcher
+                  {
+                      fetcher: textAttachmentFetcher,
+                      limits: discordTextAttachmentLimits,
+                  }
               )
             : [];
         const discordTextResultsByUrl = new Map<
@@ -289,7 +295,8 @@ export const createFileScanningContextStepExecutor = ({
                 }
 
                 const failureMessage = describeDiscordAttachmentFailure(
-                    discordTextResult.reason
+                    discordTextResult.reason,
+                    discordTextAttachmentLimits
                 );
                 evidenceContent.push(
                     `[Attachment ${index + 1}] ${failureMessage} The attachment contents were not read.`
@@ -374,8 +381,17 @@ export const createFileScanningContextStepExecutor = ({
     return execute;
 };
 
+const formatByteLimit = (bytes: number): string => {
+    if (bytes % (1024 * 1024) === 0) {
+        return `${bytes / (1024 * 1024)} MiB`;
+    }
+    if (bytes % 1024 === 0) return `${bytes / 1024} KiB`;
+    return `${bytes} bytes`;
+};
+
 const describeDiscordAttachmentFailure = (
-    reason: DiscordTextAttachmentFailure
+    reason: DiscordTextAttachmentFailure,
+    limits: DiscordTextAttachmentReadLimits
 ): string => {
     switch (reason) {
         case 'unsupported_video':
@@ -383,11 +399,11 @@ const describeDiscordAttachmentFailure = (
         case 'unsupported_format':
             return 'This attachment format is unsupported for text reading.';
         case 'too_large':
-            return 'The text attachment exceeded the 64 KiB per-file limit.';
+            return `The text attachment exceeded the per-file limit of ${formatByteLimit(limits.maxFileBytes)}.`;
         case 'too_many':
-            return 'Only five text attachments are read per Discord message.';
+            return `This message exceeds the configured limit of ${limits.maxFiles} text attachment${limits.maxFiles === 1 ? '' : 's'}.`;
         case 'combined_limit':
-            return 'The text attachments exceeded the 128 KiB combined limit.';
+            return `The text attachments exceeded the combined limit of ${formatByteLimit(limits.maxTotalBytes)}.`;
         case 'invalid_url':
             return 'The attachment URL was rejected because it was not a Discord CDN URL.';
         case 'download_failed':

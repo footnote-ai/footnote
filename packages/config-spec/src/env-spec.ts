@@ -2626,6 +2626,62 @@ export const envEntries = [
     }),
 
     defineEnv({
+        key: 'CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_MAX_FILES',
+        owner: 'backend',
+        stage: 'runtime',
+        section: 'chat-workflow',
+        required: false,
+        secret: false,
+        kind: 'integer',
+        description:
+            'Maximum number of Discord text attachments read per message (1 through 10).',
+        defaultValue: literal(5),
+        usedBy: ['packages/backend/src/config.ts'],
+    }),
+
+    defineEnv({
+        key: 'CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_MAX_FILE_BYTES',
+        owner: 'backend',
+        stage: 'runtime',
+        section: 'chat-workflow',
+        required: false,
+        secret: false,
+        kind: 'integer',
+        description:
+            'Maximum downloaded byte size per Discord text attachment (1 through 262144).',
+        defaultValue: literal(65536),
+        usedBy: ['packages/backend/src/config.ts'],
+    }),
+
+    defineEnv({
+        key: 'CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_MAX_TOTAL_BYTES',
+        owner: 'backend',
+        stage: 'runtime',
+        section: 'chat-workflow',
+        required: false,
+        secret: false,
+        kind: 'integer',
+        description:
+            'Maximum combined decoded Discord text attachment bytes included per message (1 through 524288).',
+        defaultValue: literal(131072),
+        usedBy: ['packages/backend/src/config.ts'],
+    }),
+
+    defineEnv({
+        key: 'CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_TIMEOUT_MS',
+        owner: 'backend',
+        stage: 'runtime',
+        section: 'chat-workflow',
+        required: false,
+        secret: false,
+        kind: 'integer',
+        description:
+            'Shared wall-clock deadline for Discord text attachment reads in milliseconds (1 through 30000).',
+        defaultValue: literal(8000),
+        usedBy: ['packages/backend/src/config.ts'],
+    }),
+
+    defineEnv({
         key: 'CHAT_CONTEXT_PROJECT_DOCS_ENABLED',
         owner: 'backend',
         stage: 'runtime',
