@@ -496,6 +496,52 @@ const toWorkflowAttemptIdentity = (input: {
     };
 };
 
+const toGenerationAttemptMetadata = (input: {
+    model: ChatStepMetadata['model'];
+    selectedProfile?: Pick<ModelProfile, 'id' | 'provider' | 'providerModel'>;
+    boundedRequest: GenerationRequest;
+    generationResult: GenerationResult;
+    attemptSettings?: ChatStepMetadata['settings'];
+    selectedCapabilityFacts?: ChatStepMetadata['capabilities'];
+}): Partial<ChatStepMetadata> => ({
+    model: input.model,
+    ...toWorkflowAttemptIdentity({
+        requestedProvider:
+            input.selectedProfile?.provider ?? input.boundedRequest.provider,
+        requestedModel:
+            input.selectedProfile?.providerModel ?? input.boundedRequest.model,
+        result: input.generationResult,
+    }),
+    ...(input.selectedProfile?.provider === undefined &&
+    input.boundedRequest.provider === undefined
+        ? {}
+        : {
+              provider:
+                  input.selectedProfile?.provider ??
+                  input.boundedRequest.provider,
+          }),
+    ...(input.selectedProfile?.id === undefined
+        ? {}
+        : { profileId: input.selectedProfile.id }),
+    ...(input.generationResult.completion === undefined
+        ? {}
+        : { completion: input.generationResult.completion }),
+    ...(input.attemptSettings === undefined
+        ? {}
+        : { settings: input.attemptSettings }),
+    ...(input.generationResult.promptCache === undefined
+        ? {}
+        : { promptCache: input.generationResult.promptCache }),
+    ...(input.generationResult.providerObservations === undefined
+        ? {}
+        : {
+              providerObservations: input.generationResult.providerObservations,
+          }),
+    ...(input.selectedCapabilityFacts === undefined
+        ? {}
+        : { capabilities: input.selectedCapabilityFacts }),
+});
+
 const toPlannerAttemptMetadata = (
     execution: PlannerStepResult['execution']
 ): Partial<ChatStepMetadata> => {
@@ -2872,42 +2918,14 @@ export const runBoundedReviewWorkflow = async (
                     ? 'Generated an updated draft using the approved follow-up retrieval.'
                     : 'Generated refinement draft from assessment guidance.',
             reasonCode: admitted ? undefined : generationAdmission.reasonCode,
-            model: usage.model,
-            ...toWorkflowAttemptIdentity({
-                requestedProvider:
-                    selectedProfile?.provider ?? boundedRequest.provider,
-                requestedModel:
-                    selectedProfile?.providerModel ?? boundedRequest.model,
-                result: generationResult,
+            ...toGenerationAttemptMetadata({
+                model: usage.model,
+                selectedProfile,
+                boundedRequest,
+                generationResult,
+                attemptSettings,
+                selectedCapabilityFacts,
             }),
-            ...(selectedProfile?.provider === undefined &&
-            boundedRequest.provider === undefined
-                ? {}
-                : {
-                      provider:
-                          selectedProfile?.provider ?? boundedRequest.provider,
-                  }),
-            ...(selectedProfile?.id === undefined
-                ? {}
-                : { profileId: selectedProfile.id }),
-            ...(generationResult.completion === undefined
-                ? {}
-                : { completion: generationResult.completion }),
-            ...(attemptSettings === undefined
-                ? {}
-                : { settings: attemptSettings }),
-            ...(generationResult.promptCache === undefined
-                ? {}
-                : { promptCache: generationResult.promptCache }),
-            ...(generationResult.providerObservations === undefined
-                ? {}
-                : {
-                      providerObservations:
-                          generationResult.providerObservations,
-                  }),
-            ...(selectedCapabilityFacts === undefined
-                ? {}
-                : { capabilities: selectedCapabilityFacts }),
             usage: combineGenerationResultUsage(
                 generationAttempts,
                 routingAttempts
@@ -3378,42 +3396,14 @@ export const runBoundedReviewWorkflow = async (
         const metadata = encodeMetadata({
             status: 'executed',
             summary: 'Produced a bounded Voice condensation candidate.',
-            model: usage.model,
-            ...toWorkflowAttemptIdentity({
-                requestedProvider:
-                    selectedProfile?.provider ?? boundedRequest.provider,
-                requestedModel:
-                    selectedProfile?.providerModel ?? boundedRequest.model,
-                result: generationResult,
+            ...toGenerationAttemptMetadata({
+                model: usage.model,
+                selectedProfile,
+                boundedRequest,
+                generationResult,
+                attemptSettings,
+                selectedCapabilityFacts,
             }),
-            ...(selectedProfile?.provider === undefined &&
-            boundedRequest.provider === undefined
-                ? {}
-                : {
-                      provider:
-                          selectedProfile?.provider ?? boundedRequest.provider,
-                  }),
-            ...(selectedProfile?.id === undefined
-                ? {}
-                : { profileId: selectedProfile.id }),
-            ...(generationResult.completion === undefined
-                ? {}
-                : { completion: generationResult.completion }),
-            ...(attemptSettings === undefined
-                ? {}
-                : { settings: attemptSettings }),
-            ...(generationResult.promptCache === undefined
-                ? {}
-                : { promptCache: generationResult.promptCache }),
-            ...(generationResult.providerObservations === undefined
-                ? {}
-                : {
-                      providerObservations:
-                          generationResult.providerObservations,
-                  }),
-            ...(selectedCapabilityFacts === undefined
-                ? {}
-                : { capabilities: selectedCapabilityFacts }),
             usage: combineGenerationResultUsage(attempts, routingAttempts),
             estimatedCost: usage.estimatedCost,
             candidateId,
