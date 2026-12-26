@@ -39,6 +39,9 @@ export type DiscordTextAttachmentReadLimits = Readonly<{
     timeoutMs: number;
 }>;
 
+/** Runtime-only capability supplied after trusted Discord service authentication. */
+export type DiscordTextAttachmentReadAuthorization = 'trusted-service';
+
 const SUPPORTED_TEXT_EXTENSIONS = new Set([
     '.txt',
     '.md',
@@ -141,9 +144,56 @@ const cancelResponseBody = async (response: Response): Promise<void> => {
     }
 };
 
+type AggregateByteBudget = {
+    maximumBytes: number;
+    usedBytes: number;
+};
+
+class CombinedLimitError extends Error {
+    constructor() {
+        super('Attachment responses exceeded the combined read limit.');
+    }
+}
+
+const tryConsumeAggregateBytes = (
+    budget: AggregateByteBudget,
+    byteLength: number
+): boolean => {
+    if (budget.usedBytes + byteLength > budget.maximumBytes) return false;
+    budget.usedBytes += byteLength;
+    return true;
+};
+
+const createReadAbortContext = (
+    callerSignal: AbortSignal | undefined,
+    timeoutMs: number
+): { signal: AbortSignal; cleanup: () => void } => {
+    const controller = new AbortController();
+    const abortFromCaller = (): void => {
+        controller.abort(callerSignal?.reason);
+    };
+    if (callerSignal?.aborted) {
+        abortFromCaller();
+    } else {
+        callerSignal?.addEventListener('abort', abortFromCaller, {
+            once: true,
+        });
+    }
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+
+    return {
+        signal: controller.signal,
+        cleanup: () => {
+            clearTimeout(timeout);
+            callerSignal?.removeEventListener('abort', abortFromCaller);
+        },
+    };
+};
+
 const readBoundedResponse = async (
     response: Response,
-    maxBytes: number
+    maxBytes: number,
+    aggregateBudget: AggregateByteBudget
 ): Promise<Buffer> => {
     const contentLength = Number(response.headers.get('content-length'));
     if (Number.isFinite(contentLength) && contentLength > maxBytes) {
@@ -158,6 +208,9 @@ const readBoundedResponse = async (
                 'Attachment response exceeded the read limit.'
             );
         }
+        if (!tryConsumeAggregateBytes(aggregateBudget, bytes.byteLength)) {
+            throw new CombinedLimitError();
+        }
         return bytes;
     }
 
@@ -168,8 +221,7 @@ const readBoundedResponse = async (
         while (true) {
             const next = await reader.read();
             if (next.done) break;
-            byteLength += next.value.byteLength;
-            if (byteLength > maxBytes) {
+            if (byteLength + next.value.byteLength > maxBytes) {
                 try {
                     await reader.cancel();
                 } catch {
@@ -179,6 +231,20 @@ const readBoundedResponse = async (
                     'Attachment response exceeded the read limit.'
                 );
             }
+            if (
+                !tryConsumeAggregateBytes(
+                    aggregateBudget,
+                    next.value.byteLength
+                )
+            ) {
+                try {
+                    await reader.cancel();
+                } catch {
+                    // Preserve the aggregate limit outcome if transport cleanup fails.
+                }
+                throw new CombinedLimitError();
+            }
+            byteLength += next.value.byteLength;
             chunks.push(Buffer.from(next.value));
         }
     } finally {
@@ -191,7 +257,8 @@ const readOneAttachment = async (
     attachment: DiscordTextAttachmentInput,
     fetcher: typeof fetch,
     signal: AbortSignal,
-    maxBytes: number
+    maxBytes: number,
+    aggregateBudget: AggregateByteBudget
 ): Promise<DiscordTextAttachmentResult> => {
     const url = isDiscordCdnUrl(attachment.url);
     if (!url) {
@@ -203,6 +270,13 @@ const readOneAttachment = async (
     }
 
     try {
+        if (signal.aborted) {
+            return {
+                index: attachment.index,
+                status: 'failed',
+                reason: 'download_failed',
+            };
+        }
         const response = await fetcher(url, {
             method: 'GET',
             redirect: 'error',
@@ -216,7 +290,11 @@ const readOneAttachment = async (
                 reason: 'download_failed',
             };
         }
-        const bytes = await readBoundedResponse(response, maxBytes);
+        const bytes = await readBoundedResponse(
+            response,
+            maxBytes,
+            aggregateBudget
+        );
         let text: string;
         try {
             text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
@@ -253,6 +331,13 @@ const readOneAttachment = async (
             byteLength: bytes.byteLength,
         };
     } catch (error) {
+        if (error instanceof CombinedLimitError) {
+            return {
+                index: attachment.index,
+                status: 'rejected',
+                reason: 'combined_limit',
+            };
+        }
         return {
             index: attachment.index,
             status: error instanceof RangeError ? 'rejected' : 'failed',
@@ -263,17 +348,20 @@ const readOneAttachment = async (
 };
 
 /**
- * Reads Discord CDN text files and returns an outcome for each input attachment.
- * It never logs or persists content and applies caller-provided bounded read limits.
+ * Reads authorized Discord CDN text files and returns an outcome per input.
+ * It never logs or persists content. Concurrent responses share the configured
+ * aggregate byte limit, and workflow cancellation composes with the local deadline.
  */
 export const readDiscordTextAttachments = async (
     input: readonly DiscordTextAttachmentInput[],
     options: {
+        authorization: DiscordTextAttachmentReadAuthorization | undefined;
         fetcher?: typeof fetch;
         limits: DiscordTextAttachmentReadLimits;
+        signal?: AbortSignal;
     }
 ): Promise<DiscordTextAttachmentResult[]> => {
-    const { fetcher = fetch, limits } = options;
+    const { authorization, fetcher = fetch, limits } = options;
     const results: Array<DiscordTextAttachmentResult | undefined> = new Array(
         input.length
     );
@@ -309,8 +397,32 @@ export const readDiscordTextAttachments = async (
         };
     }
 
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), limits.timeoutMs);
+    if (authorization !== 'trusted-service') {
+        for (const candidate of selected) {
+            results[candidate.inputIndex] = {
+                index: candidate.attachment.index,
+                status: 'failed',
+                reason: 'download_failed',
+            };
+        }
+        return results.map((result, index) => {
+            if (result !== undefined) return result;
+            return {
+                index: input[index]!.index,
+                status: 'failed',
+                reason: 'download_failed',
+            };
+        });
+    }
+
+    const abortContext = createReadAbortContext(
+        options.signal,
+        limits.timeoutMs
+    );
+    const aggregateBudget: AggregateByteBudget = {
+        maximumBytes: limits.maxTotalBytes,
+        usedBytes: 0,
+    };
     let reads: DiscordTextAttachmentResult[];
     try {
         reads = await Promise.all(
@@ -318,29 +430,18 @@ export const readDiscordTextAttachments = async (
                 readOneAttachment(
                     attachment,
                     fetcher,
-                    controller.signal,
-                    limits.maxFileBytes
+                    abortContext.signal,
+                    limits.maxFileBytes,
+                    aggregateBudget
                 )
             )
         );
     } finally {
-        clearTimeout(timeout);
+        abortContext.cleanup();
     }
 
-    let totalBytes = 0;
     reads.forEach((result, selectedIndex) => {
         const candidate = selected[selectedIndex]!;
-        if (result.status === 'read') {
-            if (totalBytes + result.byteLength > limits.maxTotalBytes) {
-                results[candidate.inputIndex] = {
-                    index: result.index,
-                    status: 'rejected',
-                    reason: 'combined_limit',
-                };
-                return;
-            }
-            totalBytes += result.byteLength;
-        }
         results[candidate.inputIndex] = result;
     });
 

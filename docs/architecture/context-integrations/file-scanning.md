@@ -68,10 +68,10 @@ chat-workflow:
     chat-context-discord-text-attachment-timeout-ms: 8000
 ```
 
-The per-file and count limits bound downloaded bytes. Since files may be read
-concurrently, the combined limit applies to text retained in context after
-reads complete; total bytes transferred can reach the count multiplied by the
-per-file limit.
+The per-file limit applies while each response is streamed. Concurrent reads
+share the combined byte budget, so a response is cancelled when the aggregate
+would exceed it. The configured timeout is one reader-call deadline across all
+selected files; workflow cancellation can end the read sooner.
 
 ## Execution model
 
