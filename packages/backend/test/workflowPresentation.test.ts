@@ -332,6 +332,7 @@ test('presentation candidate attachment budget uses its complete prompt and prof
         id: 'presentation-small-input',
         maxInputTokens: presentationMaxInputTokens,
         maxOutputTokens: 16_384,
+        presentationGeneration: { maxOutputTokens: 16_384 },
     };
     const attachmentText = 'synthetic presentation candidate budget '.repeat(
         320

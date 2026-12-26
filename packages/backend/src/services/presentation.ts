@@ -316,6 +316,16 @@ export const runPresentationCandidate = async (input: {
         profile: input.config.profile,
         request: input.generationRequest,
     });
+    const workflowOutputCeiling = input.generationRequest.maxOutputTokens;
+    if (workflowOutputCeiling !== undefined) {
+        // The workflow request carries a reserved hard budget. Profile-level
+        // presentation settings may tighten it, but cannot raise it.
+        settingsResolution.forwarded.maxOutputTokens = Math.min(
+            settingsResolution.forwarded.maxOutputTokens ??
+                workflowOutputCeiling,
+            workflowOutputCeiling
+        );
+    }
     const presentationSettings =
         toPresentationSettingsMetadata(settingsResolution);
     for (const omission of settingsResolution.omitted) {
