@@ -119,7 +119,7 @@ test('runBoundedReviewWorkflow does not emit concrete tool steps in current engi
     );
 });
 
-test('runBoundedReviewWorkflow returns content-free attachment input dispositions', async () => {
+test('runBoundedReviewWorkflow omits attachment text under unknown Ollama context', async () => {
     const result = await runBoundedReviewWorkflowForTest({
         generationRuntime: {
             kind: 'test-runtime',
@@ -175,7 +175,8 @@ test('runBoundedReviewWorkflow returns content-free attachment input disposition
                 ],
             },
         }),
-        modelInputMaxTokens: 1,
+        modelInputMaxTokens: 262_144,
+        omitAttachmentTextForUnknownRuntimeContext: true,
         captureUsage: (generationResult) => ({
             model: generationResult.model ?? 'gpt-5-mini',
             promptTokens: generationResult.usage?.promptTokens ?? 0,

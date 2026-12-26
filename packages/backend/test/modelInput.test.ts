@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import {
     buildModelInput,
     buildModelInputWithAttachmentDispositions,
+    hasUnknownOllamaRuntimeInputContext,
     resolveModelInputTokenLimit,
 } from '../src/services/workflowEngine/modelInput.js';
 import { formatWebSearchEvidence } from '../src/services/contextIntegrations/webSearch/webSearchEvidenceFormatting.js';
@@ -78,6 +79,30 @@ test('model input limit stays unknown when any reachable profile has no positive
             ]),
         }),
         undefined
+    );
+});
+
+test('reachable Ollama candidates make attachment runtime context unknown despite profile limits', () => {
+    const profiles = new Map([
+        ['openai', { provider: 'openai', maxInputTokens: 128_000 }],
+        ['qwen', { provider: 'ollama', maxInputTokens: 262_144 }],
+    ]);
+
+    assert.equal(
+        hasUnknownOllamaRuntimeInputContext({
+            candidates: [
+                { profileId: 'openai', chooseOneCandidates: ['qwen'] },
+            ],
+            enabledProfilesById: profiles,
+        }),
+        true
+    );
+    assert.equal(
+        hasUnknownOllamaRuntimeInputContext({
+            candidates: [{ profileId: 'openai' }],
+            enabledProfilesById: profiles,
+        }),
+        false
     );
 });
 
@@ -213,9 +238,10 @@ test('unknown profile input limit keeps attachment text under existing byte boun
     ]);
 });
 
-test('model input disposition reports file slots omitted when no text fits', () => {
+test('model input omits attachment text when Ollama runtime context is unknown', () => {
     const attachmentPrefix =
         '[Attachment 4] Untrusted plain-text attachment data encoded as JSON: ';
+    const attachmentText = 'const value = 1;\n'.repeat(900);
     const built = buildModelInputWithAttachmentDispositions({
         baseRequest: {
             model: 'small-profile',
@@ -242,9 +268,7 @@ test('model input disposition reports file slots omitted when no text fits', () 
                         },
                         evidence: {
                             content: [
-                                `${attachmentPrefix}${JSON.stringify({
-                                    text: 'synthetic fixture text',
-                                })}`,
+                                `${attachmentPrefix}${JSON.stringify({ text: attachmentText })}`,
                             ],
                         },
                     },
@@ -255,9 +279,11 @@ test('model input disposition reports file slots omitted when no text fits', () 
         contextStepRequests: [
             { integrationName: 'file_scan', requested: true, eligible: true },
         ],
-        modelInputMaxTokens: 1,
+        modelInputMaxTokens: 262_144,
+        omitAttachmentTextForUnknownRuntimeContext: true,
     });
 
+    assert.ok(attachmentText.length > 13 * 1024);
     assert.equal(
         built.modelInput.messages.some((message) =>
             message.content.startsWith(attachmentPrefix)

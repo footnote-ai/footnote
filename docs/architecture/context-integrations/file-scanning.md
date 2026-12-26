@@ -73,11 +73,20 @@ share the combined byte budget, so a response is cancelled when the aggregate
 would exceed it. The configured timeout is one reader-call deadline across all
 selected files; workflow cancellation can end the read sooner.
 
-When every generation profile reachable by the current route declares a
-positive `maxInputTokens`, model-input assembly also limits attachment text to
-the estimated prompt capacity left after the other messages. If any reachable
-profile has no declared input limit, the existing attachment byte limits remain
-the only attachment-text cap.
+When every generation profile reachable by a route with no Ollama candidates
+declares a positive `maxInputTokens`, model-input assembly also limits
+attachment text to the estimated prompt capacity left after the other
+messages. If any reachable profile has no declared input limit, the existing
+attachment byte limits remain the only attachment-text cap.
+
+The Ollama profile's static `maxInputTokens` does not establish the deployed
+runtime's `num_ctx`, and no authoritative runtime context limit currently
+reaches model-input assembly. If any reachable generation candidate uses
+Ollama, recognized Discord text attachment data is omitted from generation
+messages and its content-free model-input disposition is `omitted`. This guard
+only excludes attachment text; it does not guarantee that the rest of a prompt
+fits an unknown runtime context. Routes without Ollama candidates retain the
+profile-based behavior above.
 
 ## Execution model
 

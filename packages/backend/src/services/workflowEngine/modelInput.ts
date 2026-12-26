@@ -58,6 +58,7 @@ type BuildModelInputParams = {
     contextStepRequests: readonly ContextStepRequest[];
     advisoryUserMemories?: readonly string[];
     modelInputMaxTokens?: number;
+    omitAttachmentTextForUnknownRuntimeContext?: boolean;
     openAiNativeSearchFromHintsEnabled?: boolean;
 };
 
@@ -133,6 +134,41 @@ type ModelInputRouteCandidate = {
     chooseOneCandidates?: readonly string[];
 };
 
+type ModelInputRouteProfile = {
+    provider?: string;
+    maxInputTokens?: number;
+};
+
+const reachableProfileIds = (
+    candidates: readonly ModelInputRouteCandidate[]
+): Set<string> => {
+    const profileIds = new Set<string>();
+    for (const candidate of candidates) {
+        profileIds.add(candidate.profileId);
+        candidate.chooseOneCandidates?.forEach((profileId) =>
+            profileIds.add(profileId)
+        );
+    }
+    return profileIds;
+};
+
+/**
+ * Ollama profile declarations do not describe a deployed runtime's `num_ctx`.
+ * Until that value is supplied by an authoritative runtime source, any
+ * reachable Ollama candidate makes attachment-text capacity unknown.
+ */
+export const hasUnknownOllamaRuntimeInputContext = (input: {
+    candidates: readonly ModelInputRouteCandidate[];
+    enabledProfilesById: ReadonlyMap<
+        string,
+        ModelInputRouteProfile | undefined
+    >;
+}): boolean =>
+    [...reachableProfileIds(input.candidates)].some(
+        (profileId) =>
+            input.enabledProfilesById.get(profileId)?.provider === 'ollama'
+    );
+
 /**
  * Resolves a safe prompt-input ceiling across every profile reachable from a
  * generation route. Unknown limits disable this extra cap and leave existing
@@ -142,16 +178,10 @@ export const resolveModelInputTokenLimit = (input: {
     candidates: readonly ModelInputRouteCandidate[];
     enabledProfilesById: ReadonlyMap<
         string,
-        { maxInputTokens?: number } | undefined
+        ModelInputRouteProfile | undefined
     >;
 }): number | undefined => {
-    const profileIds = new Set<string>();
-    for (const candidate of input.candidates) {
-        profileIds.add(candidate.profileId);
-        candidate.chooseOneCandidates?.forEach((profileId) =>
-            profileIds.add(profileId)
-        );
-    }
+    const profileIds = reachableProfileIds(input.candidates);
 
     if (profileIds.size === 0) return undefined;
 
@@ -236,10 +266,32 @@ const buildBudgetedResultMessages = (input: {
     results: readonly ProjectedResultMessage[];
     fixedMessages: readonly RuntimeMessage[];
     maxInputTokens?: number;
+    omitAttachmentTextForUnknownRuntimeContext?: boolean;
 }): {
     messages: RuntimeMessage[];
     modelInputAttachmentDispositions: ModelInputAttachmentDisposition[];
 } => {
+    if (input.omitAttachmentTextForUnknownRuntimeContext === true) {
+        return {
+            messages: input.results.flatMap((projected) =>
+                projected.discordAttachmentText === undefined
+                    ? [projected.message]
+                    : []
+            ),
+            modelInputAttachmentDispositions: input.results.flatMap(
+                ({ discordAttachmentText }) =>
+                    discordAttachmentText === undefined
+                        ? []
+                        : [
+                              {
+                                  slot: discordAttachmentText.slot,
+                                  modelInputDisposition: 'omitted' as const,
+                              },
+                          ]
+            ),
+        };
+    }
+
     if (
         input.maxInputTokens === undefined ||
         !Number.isSafeInteger(input.maxInputTokens) ||
@@ -416,6 +468,8 @@ export const buildModelInputWithAttachmentDispositions = (
         results: projectedResultMessages,
         fixedMessages,
         maxInputTokens: input.modelInputMaxTokens,
+        omitAttachmentTextForUnknownRuntimeContext:
+            input.omitAttachmentTextForUnknownRuntimeContext,
     });
     const messages = [
         ...baseMessages,

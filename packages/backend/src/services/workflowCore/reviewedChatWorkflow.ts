@@ -204,6 +204,8 @@ export type RunBoundedReviewWorkflowInput = {
     advisoryUserMemories?: readonly string[];
     /** Runtime-only minimum context window across reachable generation profiles. */
     modelInputMaxTokens?: number;
+    /** Omits text attachment evidence when reachable Ollama context is unknown. */
+    omitAttachmentTextForUnknownRuntimeContext?: boolean;
     generationStartedAtMs: number;
     workflowConfig: ReviewWorkflowRuntimeConfig;
     workflowPolicy: WorkflowRunPolicy;
@@ -1389,6 +1391,8 @@ export const runBoundedReviewWorkflow = async (
             ),
             advisoryUserMemories: input.advisoryUserMemories,
             modelInputMaxTokens: input.modelInputMaxTokens,
+            omitAttachmentTextForUnknownRuntimeContext:
+                input.omitAttachmentTextForUnknownRuntimeContext,
             openAiNativeSearchFromHintsEnabled:
                 input.openAiNativeSearchFromHintsEnabled,
         });

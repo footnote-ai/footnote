@@ -7,7 +7,10 @@
  * @footnote-ethics: high - This workflow owns the AI response and provenance metadata users rely on.
  */
 import { applyPromptCaching } from './workflowEngine/promptCaching.js';
-import { resolveModelInputTokenLimit } from './workflowEngine/modelInput.js';
+import {
+    hasUnknownOllamaRuntimeInputContext,
+    resolveModelInputTokenLimit,
+} from './workflowEngine/modelInput.js';
 import {
     realtimeWorkflowScope,
     storeRealtimeWorkflowMetadata,
@@ -1774,6 +1777,11 @@ export const createChatService = ({
                         candidates: generateProfileCandidates,
                         enabledProfilesById,
                     }),
+                    omitAttachmentTextForUnknownRuntimeContext:
+                        hasUnknownOllamaRuntimeInputContext({
+                            candidates: generateProfileCandidates,
+                            enabledProfilesById,
+                        }),
                     contextStepRequests:
                         effectiveContextStepRequests.length > 0
                             ? effectiveContextStepRequests
