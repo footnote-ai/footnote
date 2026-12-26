@@ -6,6 +6,8 @@ paths:
                 - packages/backend/src/handlers/chat.ts#createChatHandler
                 - packages/web/src/utils/api.ts#chatQuestion
                 - packages/contracts/src/web/types.ts#PostChatRequest
+                - packages/contracts/src/web/types.ts#ChatAttachment
+                - packages/contracts/src/web/schemas.ts#ChatAttachmentSchema
                 - packages/contracts/src/web/types.ts#ChatAssistantIdentity
                 - packages/contracts/src/web/types.ts#PostChatResponse
                 - packages/contracts/src/web/types.ts#ChatMessageActionResponse
@@ -290,7 +292,7 @@ components:
                         $ref: '#/components/schemas/ChatConversationMessage'
                 attachments:
                     type: array
-                    maxItems: 8
+                    maxItems: 10
                     items:
                         $ref: '#/components/schemas/ChatAttachment'
                 capabilities:
@@ -537,6 +539,13 @@ components:
                 contentType:
                     type: string
                     minLength: 1
+                size:
+                    type: integer
+                    minimum: 0
+                    maximum: 9007199254740991
+                    description: >-
+                        Safe reported attachment size in bytes when available. Request metadata only; omitted when
+                        unavailable.
             required:
                 - kind
                 - url

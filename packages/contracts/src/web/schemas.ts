@@ -291,11 +291,22 @@ const ChatConversationMessageSchema = z
         createdAt: z.string().min(1).optional(),
     })
     .strict();
-const ChatAttachmentSchema = z
+/**
+ * @api.operationId: postChat
+ * @api.path: POST /api/chat
+ */
+export const ChatAttachmentSchema = z
     .object({
         kind: z.enum(['image', 'file']),
         url: z.string().url(),
         contentType: z.string().min(1).optional(),
+        size: z
+            .number()
+            .int()
+            .safe()
+            .min(0)
+            .max(Number.MAX_SAFE_INTEGER)
+            .optional(),
     })
     .strict();
 const ChatCapabilitiesSchema = z
@@ -2468,7 +2479,7 @@ export const PostChatRequestSchema = z
             .strict(),
         latestUserInput: z.string().min(0).max(3072),
         conversation: z.array(ChatConversationMessageSchema).min(1).max(64),
-        attachments: z.array(ChatAttachmentSchema).max(8).optional(),
+        attachments: z.array(ChatAttachmentSchema).max(10).optional(),
         capabilities: ChatCapabilitiesSchema.optional(),
         sessionId: z.string().min(1).max(128).optional(),
         surfaceContext: z

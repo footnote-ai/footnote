@@ -47,6 +47,7 @@ import {
     PostIncidentStatusRequestSchema,
     PostChatRequestSchema,
     ChatAssistantIdentitySchema,
+    ChatAttachmentSchema,
     PostChatResponseSchema,
     PostTraceCardFromTraceRequestSchema,
     PostTraceCardFromTraceResponseSchema,
@@ -523,6 +524,52 @@ test('PostChatRequestSchema enforces strict request payload rules', () => {
     );
 });
 
+test('ChatAttachment accepts an optional safe nonnegative reported size', () => {
+    const attachment = {
+        kind: 'file',
+        url: 'https://example.invalid/attachment',
+    };
+
+    assert.equal(ChatAttachmentSchema.safeParse(attachment).success, true);
+    assert.equal(
+        ChatAttachmentSchema.safeParse({ ...attachment, size: 1073741824 })
+            .success,
+        true
+    );
+    assert.equal(
+        ChatAttachmentSchema.safeParse({
+            ...attachment,
+            size: Number.MAX_SAFE_INTEGER,
+        }).success,
+        true
+    );
+    for (const size of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+        assert.equal(
+            ChatAttachmentSchema.safeParse({ ...attachment, size }).success,
+            false
+        );
+    }
+});
+
+test('PostChatRequestSchema accepts ten attachments and rejects eleven', () => {
+    const attachments = (count: number) =>
+        Array.from({ length: count }, (_, index) => ({
+            kind: 'file',
+            url: `https://example.invalid/attachment/${index + 1}`,
+            size: 1073741824,
+        }));
+    const request = (count: number) => ({
+        surface: 'discord',
+        trigger: { kind: 'direct' },
+        latestUserInput: 'Synthetic request.',
+        conversation: [{ role: 'user', content: 'Synthetic request.' }],
+        attachments: attachments(count),
+    });
+
+    assert.equal(PostChatRequestSchema.safeParse(request(10)).success, true);
+    assert.equal(PostChatRequestSchema.safeParse(request(11)).success, false);
+});
+
 test('openapi ChatRequest documents optional mode/review/trace request controls', () => {
     const chatRequestSectionMatch = openApiSource.match(
         /ChatRequest:[\s\S]*?ChatResponse:/m
@@ -546,6 +593,10 @@ test('openapi ChatRequest documents optional mode/review/trace request controls'
     assert.match(chatRequestSection, /modeId:\s*\n\s*type:\s*string/);
     assert.match(chatRequestSection, /maxReviewCycles:\s*\n\s*type:\s*integer/);
     assert.match(chatRequestSection, /traceTarget:\s*\n\s*type:\s*object/);
+    assert.match(
+        chatRequestSection,
+        /attachments:\s*\n\s*type:\s*array\s*\n\s*maxItems:\s*10/u
+    );
     assert.equal(
         /required:\s*[\s\S]*-\s*botPersonaId/.test(chatRequestSection),
         false
@@ -568,6 +619,16 @@ test('openapi ChatRequest documents optional mode/review/trace request controls'
     );
     assert.ok(!/profileId:/.test(chatRequestSection));
     assert.ok(!/generation:/.test(chatRequestSection));
+});
+
+test('OpenAPI ChatAttachment documents a safe optional request size', () => {
+    const attachmentSchema = openApiSource
+        .split('\n        ChatAttachment:')[1]
+        ?.split('\n        ChatCapabilities:')[0];
+
+    assert.ok(attachmentSchema);
+    assert.match(attachmentSchema, /size:[\s\S]*?maximum:\s*9007199254740991/u);
+    assert.match(attachmentSchema, /request metadata only/iu);
 });
 
 test('ResponseMetadataSchema remains tolerant for forward-compatible responses', () => {
@@ -594,6 +655,13 @@ test('ResponseMetadataSchema validates content-free attachment activity', () => 
             outcome: 'not_read',
             reason: 'unsupported_format',
             modelInputDisposition: 'omitted',
+        },
+        {
+            slot: 3,
+            mediaType: 'image/png',
+            byteLength: 2048,
+            outcome: 'processing_failed',
+            reason: 'download_failed',
         },
         {
             slot: 8,
@@ -677,6 +745,17 @@ test('OpenAPI attachment activity keeps ten slots and safe integer byte lengths'
     assert.equal(byteLengthMaximum, Number.MAX_SAFE_INTEGER);
     assert.ok(byteLengthMaximum > 262144);
     assert.match(attachmentSchema, /mediaType:[\s\S]*?maxLength:\s*127/u);
+    const byteLengthProperty = attachmentSchema
+        .split('\n                byteLength:')[1]
+        ?.split('\n                outcome:')[0];
+    assert.ok(byteLengthProperty);
+    assert.match(byteLengthProperty, /reported attachment size/u);
+    assert.match(byteLengthProperty, /measured text bytes/u);
+    assert.match(byteLengthProperty, /omitted when unknown/iu);
+    assert.match(
+        byteLengthProperty,
+        /does not establish[\s\S]*successfully\s+read/u
+    );
 });
 
 test('ResponseMetadataSchema accepts presentation settings metadata', () => {

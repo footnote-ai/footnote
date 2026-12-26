@@ -77,9 +77,12 @@ full response or trace.
 
 When response metadata includes attachment activity, the web answer and trace
 show a compact per-slot disclosure with processing outcome, normalized media
-type and actual byte length when recorded. Text rows show whether extracted text
-was included, truncated or omitted from assembled model input; this records
-request assembly and does not establish what a model read or relied on. The
+type and byte length when known. The byte count uses the reported attachment
+size when available, otherwise measured text bytes; it is absent when unknown
+and does not establish that the body was successfully read. Text rows show
+whether extracted text was included, truncated or omitted from assembled model
+input; this records request assembly and does not establish what a model read or
+relied on. The
 disclosure lists response generation providers from recorded execution metadata,
 or says they are unknown. That list is response-wide and does not identify which
 attachments, if any, were sent to a provider. It does not show filenames, source

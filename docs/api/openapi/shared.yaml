@@ -101,7 +101,9 @@ components:
                     type: integer
                     minimum: 0
                     maximum: 9007199254740991
-                    description: Nonnegative safe integer byte count, capped at JavaScript's maximum safe integer.
+                    description: >-
+                        Safe integer byte count: reported attachment size when available, otherwise measured text bytes.
+                        Omitted when unknown. This count does not establish that the attachment body was successfully read.
                 outcome:
                     type: string
                     enum:
