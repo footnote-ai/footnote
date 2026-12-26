@@ -9,7 +9,7 @@
 import type {
     ContextStepRequest,
     ContextStepResult,
-    ContextStepExecutor,
+    ContextStepExecutorOption,
 } from '../workflowCore/reviewedChatWorkflow.js';
 import type { GenerationRequest } from '@footnote/agent-runtime';
 import { realtimeWorkflowScope } from '../realtimeWorkflowScope.js';
@@ -28,9 +28,10 @@ type FollowUpSearchHint = {
  */
 export const selectContextStepExecutor = (
     request: ContextStepRequest,
-    contextStepExecutor: ContextStepExecutor | undefined,
-    contextStepExecutorRegistry: Record<string, ContextStepExecutor> | undefined
-): ContextStepExecutor | undefined => {
+    contextStepExecutor: ContextStepExecutorOption | undefined,
+    contextStepExecutorRegistry:
+        Record<string, ContextStepExecutorOption> | undefined
+): ContextStepExecutorOption | undefined => {
     // Voice admission is enforced before selecting either registry or fallback executors.
     if (
         realtimeWorkflowScope() !== undefined &&

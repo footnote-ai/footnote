@@ -10,6 +10,7 @@ import { textUsageCostCases } from './fixtures/textUsageCostCases.js';
 import assert from 'node:assert/strict';
 
 import type {
+    GenerationRequest,
     GenerationResult,
     GenerationRuntime,
 } from '@footnote/agent-runtime';
@@ -1662,7 +1663,7 @@ test('Discord file-scan citations stay content-free through response and trace m
             return new Response('Synthetic note text.');
         },
     });
-    const fileScanResult = await fileScanExecutor({
+    const fileScanExecution = await fileScanExecutor({
         request: {
             integrationName: 'file_scan',
             requested: true,
@@ -1698,6 +1699,14 @@ test('Discord file-scan citations stay content-free through response and trace m
         workflowName: 'chat',
         attempt: 1,
     });
+    const fileScanResult =
+        'result' in fileScanExecution
+            ? fileScanExecution.result
+            : fileScanExecution;
+    const discordAttachmentReadMetadata =
+        'discordAttachmentReadMetadata' in fileScanExecution
+            ? fileScanExecution.discordAttachmentReadMetadata
+            : undefined;
     let storedMetadata: ResponseMetadata | undefined;
     const chatService = createChatService({
         generationRuntime: createRuntime({
@@ -1735,6 +1744,9 @@ test('Discord file-scan citations stay content-free through response and trace m
                 steps: [],
             },
             contextStepResults: [fileScanResult],
+            ...(discordAttachmentReadMetadata === undefined
+                ? {}
+                : { discordAttachmentReadMetadata }),
             modelInputAttachmentDispositions: [
                 { slot: 1, modelInputDisposition: 'omitted' },
             ],
@@ -1773,7 +1785,7 @@ test('Discord file-scan citations stay content-free through response and trace m
         {
             slot: 1,
             mediaType: 'text/plain',
-            byteLength: 19,
+            byteLength: 20,
             outcome: 'text_read',
             modelInputDisposition: 'omitted',
         },
@@ -1843,6 +1855,211 @@ test('Discord file-scan citations stay content-free through response and trace m
         );
         assert.equal(value.includes('Synthetic note text.'), false);
         assert.equal(value.includes('Synthetic image description.'), false);
+    }
+});
+
+test('Discord text attachment size is measured for trace metadata without persisting its body', async () => {
+    const attachmentBody =
+        'SYNTHETIC_ATTACHMENT_BODY_MEASURED_SIZE_7c1a café 🌿';
+    const attachmentUrl =
+        'https://cdn.discordapp.com/attachments/123/598/private-notes.txt?hm=synthetic-measured-signature';
+    const generationRequests: GenerationRequest[] = [];
+    const previousDebugCaptureSetting =
+        process.env.FOOTNOTE_DEBUG_CAPTURE_MODEL_IO;
+    process.env.FOOTNOTE_DEBUG_CAPTURE_MODEL_IO = 'false';
+    let storedMetadata: ResponseMetadata | undefined;
+    let capturedWorkflowResult:
+        Awaited<ReturnType<typeof runBoundedReviewWorkflow>> | undefined;
+
+    try {
+        const fileScanExecutor = createFileScanningContextStepExecutor({
+            logger: { warn: () => undefined },
+            discordTextAttachmentLimits: buildServiceSections(
+                {},
+                () => undefined
+            ).chatWorkflow.contextIntegrations.discordTextAttachments,
+            discordAttachmentReadAuthorization: 'trusted-service',
+            textAttachmentFetcher: async () => new Response(attachmentBody),
+        });
+        const chatService = createChatService({
+            generationRuntime: {
+                kind: 'test-runtime',
+                async generate(request) {
+                    generationRequests.push(request);
+                    return {
+                        text: 'Synthetic attachment summary.',
+                        model: request.model ?? 'gpt-5-mini',
+                        provenance: 'Inferred',
+                        citations: [],
+                    };
+                },
+            },
+            storeTrace: async (metadata) => {
+                storedMetadata = metadata;
+            },
+            buildResponseMetadata,
+            defaultModel: 'gpt-5-mini',
+            recordUsage: () => undefined,
+            chatWorkflowConfig: {
+                modeId: 'grounded',
+                reviewLoopEnabled: true,
+                maxIterations: 1,
+                maxDurationMs: 15_000,
+            },
+            runReviewWorkflow: async (input) => {
+                capturedWorkflowResult = await runBoundedReviewWorkflow({
+                    ...input,
+                    workflowPolicy: {
+                        enablePlanning: false,
+                        enableToolUse: true,
+                        enableReplanning: false,
+                        enableGeneration: true,
+                        enableAssessment: false,
+                        enableRevision: false,
+                    },
+                    modelInputMaxTokens: undefined,
+                    omitAttachmentTextForUnknownRuntimeContext: false,
+                    stepRoutingChainSet: undefined,
+                });
+                return capturedWorkflowResult;
+            },
+        });
+
+        const response = await chatService.runChatMessages({
+            messages: [
+                {
+                    role: 'user',
+                    content: 'Summarize this synthetic attachment.',
+                },
+            ],
+            conversationSnapshot: 'Synthetic attachment request.',
+            contextEnvelope: TEST_CONTEXT_ENVELOPE,
+            contextStepRequests: [
+                {
+                    integrationName: 'file_scan',
+                    requested: true,
+                    eligible: true,
+                    input: {
+                        surface: 'discord',
+                        latestUserInput: 'Summarize this synthetic attachment.',
+                        attachments: [
+                            {
+                                kind: 'file',
+                                url: attachmentUrl,
+                                contentType: 'text/plain',
+                            },
+                        ],
+                    },
+                },
+            ],
+            contextStepExecutorRegistry: {
+                file_scan: fileScanExecutor,
+            },
+            attachmentActivityMetadata: [
+                { slot: 1, contentType: 'text/plain' },
+            ],
+        });
+
+        assert.deepEqual(
+            response.metadata.attachmentActivity?.map(
+                ({ slot, mediaType, byteLength, outcome }) => ({
+                    slot,
+                    mediaType,
+                    byteLength,
+                    outcome,
+                })
+            ),
+            [
+                {
+                    slot: 1,
+                    mediaType: 'text/plain',
+                    byteLength: Buffer.byteLength(attachmentBody),
+                    outcome: 'text_read',
+                },
+            ]
+        );
+        assert.ok(generationRequests.length > 0);
+        const providerRequestSummary = generationRequests.map((request) => {
+            const serializedMessages = JSON.stringify(request.messages);
+            return {
+                messageCount: request.messages.length,
+                hasAttachmentEvidenceMarker: serializedMessages.includes(
+                    'Untrusted plain-text attachment data encoded as JSON:'
+                ),
+                hasSyntheticBody: serializedMessages.includes(attachmentBody),
+            };
+        });
+        const storedWorkflowSteps = storedMetadata?.workflow?.steps.map(
+            ({ stepKind, outcome }) => ({
+                stepKind,
+                status: outcome.status,
+                artifactCount: outcome.artifacts?.length ?? 0,
+            })
+        );
+        const workflowEvidenceSummary =
+            capturedWorkflowResult?.contextStepResults?.map((result) => ({
+                outcome: result.outcome,
+                toolName: result.executionContext.toolName,
+                evidenceContentLengths:
+                    result.outcome === 'executed'
+                        ? (result.evidence?.content ?? []).map((content) =>
+                              Buffer.byteLength(content)
+                          )
+                        : [],
+            })) ?? [];
+        assert.equal(
+            providerRequestSummary.some(
+                ({ hasSyntheticBody }) => hasSyntheticBody
+            ),
+            true,
+            JSON.stringify({
+                providerRequestSummary,
+                workflowOutcome: capturedWorkflowResult?.outcome,
+                workflowLineage:
+                    capturedWorkflowResult?.workflowLineage.steps.map(
+                        ({ stepKind, outcome }) => ({
+                            stepKind,
+                            status: outcome.status,
+                        })
+                    ),
+                storedWorkflowSteps,
+                workflowEvidenceSummary,
+                modelInputAttachmentDispositions:
+                    capturedWorkflowResult?.modelInputAttachmentDispositions,
+            })
+        );
+        assert.deepEqual(
+            capturedWorkflowResult?.modelInputAttachmentDispositions,
+            [{ slot: 1, modelInputDisposition: 'included' }]
+        );
+        assert.ok(storedMetadata);
+        const traceDisplay = projectTraceMetadataForDisplay(
+            storedMetadata,
+            storedMetadata.responseId
+        );
+        assert.deepEqual(
+            traceDisplay?.attachmentActivity,
+            response.metadata.attachmentActivity
+        );
+        const serializedTrace = JSON.stringify({
+            storedMetadata,
+            traceDisplay,
+        });
+        for (const sensitiveValue of [
+            attachmentBody,
+            attachmentUrl,
+            'private-notes.txt',
+            'synthetic-measured-signature',
+        ]) {
+            assert.equal(serializedTrace.includes(sensitiveValue), false);
+        }
+    } finally {
+        if (previousDebugCaptureSetting === undefined) {
+            delete process.env.FOOTNOTE_DEBUG_CAPTURE_MODEL_IO;
+        } else {
+            process.env.FOOTNOTE_DEBUG_CAPTURE_MODEL_IO =
+                previousDebugCaptureSetting;
+        }
     }
 });
 

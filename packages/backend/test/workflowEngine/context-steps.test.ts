@@ -1511,6 +1511,85 @@ test('runBoundedReviewWorkflow stops before generation when injected context ste
     );
 });
 
+test('runBoundedReviewWorkflow preserves measured attachment metadata when generation is skipped', async () => {
+    let generationCalls = 0;
+    const result = await runBoundedReviewWorkflowForTest({
+        generationRuntime: {
+            kind: 'test-runtime',
+            async generate() {
+                generationCalls += 1;
+                return {
+                    text: 'Unexpected draft.',
+                    model: 'gpt-5-mini',
+                    provenance: 'Inferred',
+                    citations: [],
+                };
+            },
+        },
+        generationRequest: {
+            model: 'gpt-5-mini',
+            messages: [{ role: 'user', content: 'Use the attached file.' }],
+        },
+        messagesWithHints: [
+            { role: 'user', content: 'Use the attached file.' },
+        ],
+        generationStartedAtMs: Date.now(),
+        workflowConfig: {
+            workflowName: 'message_reviewed',
+            maxIterations: 0,
+            maxDurationMs: 15_000,
+        },
+        workflowPolicy: {
+            enablePlanning: false,
+            enableToolUse: true,
+            enableReplanning: false,
+            enableGeneration: false,
+            enableAssessment: false,
+            enableRevision: false,
+        },
+        contextStepRequests: [
+            {
+                integrationName: 'file_scan',
+                requested: true,
+                eligible: true,
+                input: {
+                    surface: 'discord',
+                    latestUserInput: 'Use the attached file.',
+                    attachments: [],
+                },
+            },
+        ],
+        contextStepExecutor: async () => ({
+            result: {
+                outcome: 'executed',
+                executionContext: {
+                    toolName: 'file_scan',
+                    status: 'executed',
+                },
+                evidence: { content: ['Synthetic safe file scan result.'] },
+            },
+            discordAttachmentReadMetadata: [{ slot: 1, byteLength: 37 }],
+        }),
+        captureUsage: () => ({
+            model: 'gpt-5-mini',
+            promptTokens: 0,
+            completionTokens: 0,
+            totalTokens: 0,
+            estimatedCost: {
+                inputCostUsd: 0,
+                outputCostUsd: 0,
+                totalCostUsd: 0,
+            },
+        }),
+    });
+
+    assert.equal(result.outcome, 'no_generation');
+    assert.equal(generationCalls, 0);
+    assert.deepEqual(result.discordAttachmentReadMetadata, [
+        { slot: 1, byteLength: 37 },
+    ]);
+});
+
 test('runBoundedReviewWorkflow keeps planning valid without retrieval for a terminal action', async () => {
     let generationCalls = 0;
     const generationRuntime: GenerationRuntime = {

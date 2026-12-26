@@ -183,6 +183,18 @@ export type ReviewWorkflowUsageSummary = {
 export type ContextStepRequest = ContractContextStepRequest;
 export type ContextStepResult = ContractContextStepResult;
 
+export type DiscordAttachmentReadMetadata = Readonly<{
+    slot: number;
+    byteLength: number;
+}>;
+
+export type ContextStepExecutorResult =
+    | ContextStepResult
+    | {
+          result: ContextStepResult;
+          discordAttachmentReadMetadata: readonly DiscordAttachmentReadMetadata[];
+      };
+
 export type ContextStepExecutorInput = {
     request: ContextStepRequest;
     workflowId: string;
@@ -194,6 +206,10 @@ export type ContextStepExecutorInput = {
 export type ContextStepExecutor = (
     input: ContextStepExecutorInput
 ) => Promise<ContextStepResult>;
+
+export type ContextStepExecutorOption = (
+    input: ContextStepExecutorInput
+) => Promise<ContextStepExecutorResult>;
 
 export type RunBoundedReviewWorkflowInput = {
     generationRuntime: GenerationRuntime;
@@ -229,8 +245,8 @@ export type RunBoundedReviewWorkflowInput = {
     plannerStepExecutor?: PlannerStepExecutor;
     planContinuationBuilder?: PlanContinuationBuilder;
     contextStepRequests?: ContextStepRequest[];
-    contextStepExecutor?: ContextStepExecutor;
-    contextStepExecutorRegistry?: Record<string, ContextStepExecutor>;
+    contextStepExecutor?: ContextStepExecutorOption;
+    contextStepExecutorRegistry?: Record<string, ContextStepExecutorOption>;
     openAiNativeSearchFromHintsEnabled?: boolean;
     traceTarget?: PostChatRequest['traceTarget'];
     traceTemperament?: PartialResponseTemperament;
@@ -261,6 +277,7 @@ export type RunBoundedReviewWorkflowResult =
           generationResult: GenerationResult;
           workflowLineage: WorkflowRecord;
           modelInputAttachmentDispositions?: readonly ModelInputAttachmentDisposition[];
+          discordAttachmentReadMetadata?: readonly DiscordAttachmentReadMetadata[];
           responseCandidates?: ResponseCandidate[];
           modelDebugCaptures?: ModelDebugCaptureRecord[];
           presentation?: PresentationMetadata;
@@ -274,6 +291,7 @@ export type RunBoundedReviewWorkflowResult =
           terminalAction: PlanTerminalAction;
           workflowLineage: WorkflowRecord;
           modelInputAttachmentDispositions?: readonly ModelInputAttachmentDisposition[];
+          discordAttachmentReadMetadata?: readonly DiscordAttachmentReadMetadata[];
           plannerStepResult?: PlannerStepResult;
           modelDebugCaptures?: ModelDebugCaptureRecord[];
           planContinuation?: PlanContinuation;
@@ -284,6 +302,7 @@ export type RunBoundedReviewWorkflowResult =
           outcome: 'no_generation';
           workflowLineage: WorkflowRecord;
           modelInputAttachmentDispositions?: readonly ModelInputAttachmentDisposition[];
+          discordAttachmentReadMetadata?: readonly DiscordAttachmentReadMetadata[];
           presentation?: PresentationMetadata;
           plannerStepResult?: PlannerStepResult;
           modelDebugCaptures?: ModelDebugCaptureRecord[];
@@ -979,6 +998,12 @@ export const runBoundedReviewWorkflow = async (
         stepRoutingChainSet,
         presentation,
     } = input;
+    const discordAttachmentReadByteLengthsBySlot = new Map<number, number>();
+    const getDiscordAttachmentReadMetadata =
+        (): DiscordAttachmentReadMetadata[] =>
+            [...discordAttachmentReadByteLengthsBySlot.entries()]
+                .map(([slot, byteLength]) => ({ slot, byteLength }))
+                .sort((left, right) => left.slot - right.slot);
     // Production supplies a pure estimator; the capture fallback preserves the
     // existing test seam without changing the workflow's usage-recording pass.
     const estimateAttemptCost = (
@@ -1847,15 +1872,39 @@ export const runBoundedReviewWorkflow = async (
                         };
                     }
                     try {
+                        const executorResult = await executor({
+                            request,
+                            workflowId,
+                            workflowName: workflowConfig.workflowName,
+                            attempt: handlerInput.attempt,
+                            signal,
+                        });
+                        if ('discordAttachmentReadMetadata' in executorResult) {
+                            for (const {
+                                slot,
+                                byteLength,
+                            } of executorResult.discordAttachmentReadMetadata) {
+                                if (
+                                    Number.isSafeInteger(slot) &&
+                                    slot >= 1 &&
+                                    slot <= 10 &&
+                                    Number.isSafeInteger(byteLength) &&
+                                    byteLength >= 0
+                                ) {
+                                    discordAttachmentReadByteLengthsBySlot.set(
+                                        slot,
+                                        byteLength
+                                    );
+                                }
+                            }
+                            return {
+                                request,
+                                result: executorResult.result,
+                            };
+                        }
                         return {
                             request,
-                            result: await executor({
-                                request,
-                                workflowId,
-                                workflowName: workflowConfig.workflowName,
-                                attempt: handlerInput.attempt,
-                                signal,
-                            }),
+                            result: executorResult,
                         };
                     } catch (error) {
                         return { request, error };
@@ -4888,6 +4937,7 @@ export const runBoundedReviewWorkflow = async (
         readGenerationResult(execution.run.results.draft);
     const plannerStepResult = plan?.plannerStepResult;
     const contextStepResult = evidence.results.at(0);
+    const discordAttachmentReadMetadata = getDiscordAttachmentReadMetadata();
     if (terminalAction !== undefined) {
         return {
             outcome: 'terminal_action',
@@ -4911,6 +4961,9 @@ export const runBoundedReviewWorkflow = async (
                       modelInputAttachmentDispositions:
                           responseModelInputAttachmentDispositions,
                   }),
+            ...(discordAttachmentReadMetadata.length === 0
+                ? {}
+                : { discordAttachmentReadMetadata }),
         };
     }
     if (generationResult === undefined) {
@@ -4938,6 +4991,9 @@ export const runBoundedReviewWorkflow = async (
                       modelInputAttachmentDispositions:
                           responseModelInputAttachmentDispositions,
                   }),
+            ...(discordAttachmentReadMetadata.length === 0
+                ? {}
+                : { discordAttachmentReadMetadata }),
         };
     }
     const selectedCandidateId = semanticExecutionSteps
@@ -4984,6 +5040,9 @@ export const runBoundedReviewWorkflow = async (
                   modelInputAttachmentDispositions:
                       responseModelInputAttachmentDispositions,
               }),
+        ...(discordAttachmentReadMetadata.length === 0
+            ? {}
+            : { discordAttachmentReadMetadata }),
     };
 };
 

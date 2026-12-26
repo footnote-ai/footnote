@@ -86,8 +86,9 @@ import {
 import {
     runBoundedReviewWorkflow,
     addEvaluatorStepToWorkflowLineage,
-    type ContextStepExecutor,
+    type ContextStepExecutorOption,
     type RunBoundedReviewWorkflowResult,
+    type DiscordAttachmentReadMetadata,
     type WorkflowRunPolicy,
 } from './workflowCore/reviewedChatWorkflow.js';
 import { createTrustGraphContextStepExecutor } from './contextIntegrations/trustgraph/index.js';
@@ -354,6 +355,7 @@ type ModelInputAttachmentDisposition = NonNullable<
 type AttachmentActivityMetadata = NonNullable<
     RunChatMessagesInput['attachmentActivityMetadata']
 >[number];
+type MeasuredDiscordTextAttachment = DiscordAttachmentReadMetadata;
 
 const DISCORD_ATTACHMENT_CITATION_SLOT_PATTERN =
     /^urn:footnote:attachment:discord:([1-9]\d*)$/u;
@@ -506,7 +508,8 @@ const getSafeAttachmentActivityMetadata = (
 const buildDiscordAttachmentActivity = (
     citations: readonly Citation[],
     dispositions?: readonly ModelInputAttachmentDisposition[],
-    attachmentMetadata?: readonly AttachmentActivityMetadata[]
+    attachmentMetadata?: readonly AttachmentActivityMetadata[],
+    measuredTextAttachments?: readonly MeasuredDiscordTextAttachment[]
 ): AttachmentActivity[] => {
     const dispositionsBySlot = new Map(
         (dispositions ?? []).map(({ slot, modelInputDisposition }) => [
@@ -517,6 +520,12 @@ const buildDiscordAttachmentActivity = (
     const metadataBySlot = getSafeAttachmentActivityMetadata(
         attachmentMetadata ?? []
     );
+    const measuredByteLengthsBySlot = new Map(
+        (measuredTextAttachments ?? []).map(({ slot, byteLength }) => [
+            slot,
+            byteLength,
+        ])
+    );
     const activityBySlot = new Map<number, AttachmentActivity>();
     for (const citation of citations) {
         const activity = getAttachmentActivityFromCitation(
@@ -525,13 +534,22 @@ const buildDiscordAttachmentActivity = (
         );
         if (activity !== undefined) {
             const metadata = metadataBySlot.get(activity.slot);
+            const measuredByteLength =
+                activity.outcome === 'text_read'
+                    ? measuredByteLengthsBySlot.get(activity.slot)
+                    : undefined;
+            const byteLength =
+                Number.isSafeInteger(measuredByteLength) &&
+                measuredByteLength! >= 0
+                    ? measuredByteLength
+                    : metadata?.byteLength;
             activityBySlot.set(activity.slot, {
                 ...activity,
                 ...(metadata?.mediaType !== undefined && {
                     mediaType: metadata.mediaType,
                 }),
-                ...(metadata?.byteLength !== undefined && {
-                    byteLength: metadata.byteLength,
+                ...(byteLength !== undefined && {
+                    byteLength,
                 }),
             });
         }
@@ -545,12 +563,14 @@ const addDiscordAttachmentActivity = (
     metadata: ResponseMetadata,
     citations: readonly Citation[],
     dispositions?: readonly ModelInputAttachmentDisposition[],
-    attachmentMetadata?: readonly AttachmentActivityMetadata[]
+    attachmentMetadata?: readonly AttachmentActivityMetadata[],
+    measuredTextAttachments?: readonly MeasuredDiscordTextAttachment[]
 ): ResponseMetadata => {
     const attachmentActivity = buildDiscordAttachmentActivity(
         citations,
         dispositions,
-        attachmentMetadata
+        attachmentMetadata,
+        measuredTextAttachments
     );
     return attachmentActivity.length === 0
         ? metadata
@@ -582,6 +602,7 @@ const buildContextStepShortCircuit = ({
     latestUserInput,
     workflowLineage,
     modelInputAttachmentDispositions,
+    discordAttachmentReadMetadata,
     attachmentActivityMetadata,
     buildResponseMetadata,
 }: {
@@ -596,6 +617,7 @@ const buildContextStepShortCircuit = ({
     latestUserInput: string | undefined;
     workflowLineage?: WorkflowRecord;
     modelInputAttachmentDispositions?: RunBoundedReviewWorkflowResult['modelInputAttachmentDispositions'];
+    discordAttachmentReadMetadata?: RunBoundedReviewWorkflowResult['discordAttachmentReadMetadata'];
     attachmentActivityMetadata?: readonly AttachmentActivityMetadata[];
     buildResponseMetadata: (
         generationMetadata: ResponseMetadataGenerationInput,
@@ -671,7 +693,8 @@ const buildContextStepShortCircuit = ({
             metadata,
             contextStepSources,
             modelInputAttachmentDispositions,
-            attachmentActivityMetadata
+            attachmentActivityMetadata,
+            discordAttachmentReadMetadata
         );
     };
 
@@ -1309,8 +1332,8 @@ export type RunChatMessagesInput = {
     >;
     toolRequest?: ToolInvocationRequest;
     contextStepRequests?: ContextStepRequest[];
-    contextStepExecutor?: ContextStepExecutor;
-    contextStepExecutorRegistry?: Record<string, ContextStepExecutor>;
+    contextStepExecutor?: ContextStepExecutorOption;
+    contextStepExecutorRegistry?: Record<string, ContextStepExecutorOption>;
     plannerStepRequest?: PlannerStepRequest;
     plannerStepExecutor?: PlannerStepExecutor;
     planContinuationBuilder?: PlanContinuationBuilder;
@@ -1878,6 +1901,7 @@ export const createChatService = ({
                   workflowContextStepResult?: ContextStepResult;
                   workflowContextStepResults?: ContextStepResult[];
                   modelInputAttachmentDispositions?: RunBoundedReviewWorkflowResult['modelInputAttachmentDispositions'];
+                  discordAttachmentReadMetadata?: RunBoundedReviewWorkflowResult['discordAttachmentReadMetadata'];
                   workflowPlannerSummary?: AppliedPlanState;
                   workflowPlannerStepResult?: PlannerStepResult;
                   workflowConversationSnapshot?: string;
@@ -1904,6 +1928,9 @@ export const createChatService = ({
             let workflowContextStepResults: ContextStepResult[] | undefined;
             let modelInputAttachmentDispositions:
                 | RunBoundedReviewWorkflowResult['modelInputAttachmentDispositions']
+                | undefined;
+            let discordAttachmentReadMetadata:
+                | RunBoundedReviewWorkflowResult['discordAttachmentReadMetadata']
                 | undefined;
             let workflowPlannerSummary: AppliedPlanState | undefined;
             let workflowPlannerStepResult: PlannerStepResult | undefined;
@@ -2078,6 +2105,8 @@ export const createChatService = ({
                 workflowContextStepResults = workflowResult.contextStepResults;
                 modelInputAttachmentDispositions =
                     workflowResult.modelInputAttachmentDispositions;
+                discordAttachmentReadMetadata =
+                    workflowResult.discordAttachmentReadMetadata;
                 modelDebugCaptures = workflowResult.modelDebugCaptures;
                 const canonicalWorkflowLineage =
                     addEvaluatorStepToWorkflowLineage({
@@ -2106,6 +2135,7 @@ export const createChatService = ({
                                 workflowLineage: canonicalWorkflowLineage,
                                 latestUserInput,
                                 modelInputAttachmentDispositions,
+                                discordAttachmentReadMetadata,
                                 attachmentActivityMetadata,
                                 buildResponseMetadata,
                             });
@@ -2153,6 +2183,7 @@ export const createChatService = ({
                             workflowLineage: canonicalWorkflowLineage,
                             latestUserInput,
                             modelInputAttachmentDispositions,
+                            discordAttachmentReadMetadata,
                             attachmentActivityMetadata,
                             buildResponseMetadata,
                         });
@@ -2406,6 +2437,7 @@ export const createChatService = ({
                 workflowContextStepResult,
                 workflowContextStepResults,
                 modelInputAttachmentDispositions,
+                discordAttachmentReadMetadata,
                 workflowPlannerSummary,
                 workflowPlannerStepResult,
                 workflowConversationSnapshot,
@@ -2445,6 +2477,8 @@ export const createChatService = ({
             generationPhase.workflowContextStepResults;
         const modelInputAttachmentDispositions =
             generationPhase.modelInputAttachmentDispositions;
+        const discordAttachmentReadMetadata =
+            generationPhase.discordAttachmentReadMetadata;
         const workflowPlannerSummary = generationPhase.workflowPlannerSummary;
         const workflowPlannerStepResult =
             generationPhase.workflowPlannerStepResult;
@@ -2945,7 +2979,8 @@ export const createChatService = ({
             buildResponseMetadata(generationMetadata, runtimeContext),
             contextStepSources ?? [],
             modelInputAttachmentDispositions,
-            attachmentActivityMetadata
+            attachmentActivityMetadata,
+            discordAttachmentReadMetadata
         );
         const safetyTierRank: Record<SafetyTier, number> = {
             Low: 1,

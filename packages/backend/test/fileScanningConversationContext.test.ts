@@ -37,10 +37,14 @@ const createFileScanningExecutor = (options: FileScanningExecutorOptions) => {
         discordTextAttachmentLimits = defaultDiscordTextAttachmentLimits,
         ...executorOptions
     } = options;
-    return createFileScanningContextStepExecutor({
+    const executor = createFileScanningContextStepExecutor({
         ...executorOptions,
         discordTextAttachmentLimits,
     });
+    return async (input: ContextStepExecutorInput) => {
+        const execution = await executor(input);
+        return 'result' in execution ? execution.result : execution;
+    };
 };
 const createAuthorizedFileScanningExecutor = (
     options: FileScanningExecutorOptions

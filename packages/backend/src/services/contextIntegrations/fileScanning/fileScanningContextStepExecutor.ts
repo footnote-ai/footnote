@@ -20,9 +20,11 @@ import {
     runNonBlockingIntegrationTask,
 } from '../contextStepExecution.js';
 import type {
-    ContextStepExecutor,
+    ContextStepExecutorResult,
+    ContextStepExecutorOption,
     ContextStepExecutorInput,
     ContextStepResult,
+    DiscordAttachmentReadMetadata,
 } from '../../workflowCore/reviewedChatWorkflow.js';
 import {
     ConversationImageContextStore,
@@ -124,10 +126,10 @@ export const createFileScanningContextStepExecutor = ({
     discordTextAttachmentLimits,
     discordAttachmentReadAuthorization,
     textAttachmentFetcher = fetch,
-}: CreateFileScanningContextStepExecutorOptions): ContextStepExecutor => {
-    const execute: ContextStepExecutor = async (
+}: CreateFileScanningContextStepExecutorOptions): ContextStepExecutorOption => {
+    const execute: ContextStepExecutorOption = async (
         input: ContextStepExecutorInput
-    ): Promise<ContextStepResult> => {
+    ): Promise<ContextStepExecutorResult> => {
         const attachmentList = getAttachmentsFromUnknownInput(
             input.request.input?.attachments
         );
@@ -261,6 +263,8 @@ export const createFileScanningContextStepExecutor = ({
         const trustedInstructions: string[] = [];
         const imageEvidenceContent: string[] = [];
         const imageSources: Citation[] = [];
+        const discordAttachmentReadMetadata: DiscordAttachmentReadMetadata[] =
+            [];
         const reusedImageResult =
             hasDiscordNonImageAttachments && lookup?.status === 'reused'
                 ? lookup.result
@@ -365,6 +369,10 @@ export const createFileScanningContextStepExecutor = ({
                 }
                 const title = `Discord attachment ${index + 1}`;
                 if (discordTextResult.status === 'read') {
+                    discordAttachmentReadMetadata.push({
+                        slot: index + 1,
+                        byteLength: discordTextResult.byteLength,
+                    });
                     evidenceContent.push(
                         `[Attachment ${index + 1}] Untrusted plain-text attachment data encoded as JSON: ${JSON.stringify(
                             {
@@ -488,7 +496,9 @@ export const createFileScanningContextStepExecutor = ({
                 result: imageContextResult,
             });
         }
-        return result;
+        return discordAttachmentReadMetadata.length === 0
+            ? result
+            : { result, discordAttachmentReadMetadata };
     };
 
     return execute;
