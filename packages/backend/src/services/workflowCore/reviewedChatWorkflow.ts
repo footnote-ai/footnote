@@ -2335,14 +2335,21 @@ export const runBoundedReviewWorkflow = async (
                     presentation.config.profile?.presentationGeneration
                         ?.promptVariant,
             });
+        const presentationMaxInputTokens =
+            presentation.config.profile?.maxInputTokens;
+        const hasKnownPresentationInputLimit =
+            presentationMaxInputTokens !== undefined &&
+            Number.isSafeInteger(presentationMaxInputTokens) &&
+            presentationMaxInputTokens > 0;
         const candidateProjection = messagesFor(
             handlerInput.results,
             candidateSystemMessages,
             {
                 // The presentation profile is a separate route. Unknown
                 // capacity must not inherit the authoritative model's limit.
-                maxInputTokens: presentation.config.profile?.maxInputTokens,
+                maxInputTokens: presentationMaxInputTokens,
                 omitAttachmentTextForUnknownRuntimeContext:
+                    !hasKnownPresentationInputLimit ||
                     presentation.config.profile?.provider === 'ollama',
             }
         );
@@ -2379,6 +2386,10 @@ export const runBoundedReviewWorkflow = async (
                             estimateRuntimeMessageTokens(
                                 candidateBaseRequest.messages
                             ) + 128;
+                        const candidatePromptTokens =
+                            estimateRuntimeMessageTokens(
+                                candidateProjection.request.messages
+                            ) + 128;
                         const authorityOutputTokens =
                             calculateReviewedGenerationOutputBudget({
                                 totalTokens: handlerInput.execution.totalTokens,
@@ -2402,13 +2413,12 @@ export const runBoundedReviewWorkflow = async (
                             maxTokensTotal: executionLimits.maxTokensTotal,
                             requestedCandidateOutputTokens:
                                 resolvePresentationOutputMaxTokens({
-                                    sourcePromptTokens:
-                                        presentationPromptTokens,
+                                    sourcePromptTokens: candidatePromptTokens,
                                     profileMaxOutputTokens:
                                         presentation.config.profile
                                             ?.maxOutputTokens,
                                 }),
-                            candidatePromptTokens: presentationPromptTokens,
+                            candidatePromptTokens,
                             authoritativePromptTokens: authorityPromptTokens,
                             authoritativeOutputTokens:
                                 resolvedAuthorityOutputTokens,

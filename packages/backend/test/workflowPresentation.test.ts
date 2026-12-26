@@ -19,7 +19,14 @@ import {
 } from '../src/services/workflowCore/reviewedChatWorkflow.js';
 import type { PresentationConfig } from '../src/services/presentation.js';
 import type { ConversationContextEnvelope } from '../src/services/conversationContextService.js';
-import { estimateRuntimeMessageTokens } from '../src/services/workflowEngine/tokenBudget.js';
+import {
+    calculatePresentationOutputBudget,
+    calculateReviewedGenerationOutputBudget,
+    DEFAULT_PRESENTATION_AUTHORITY_MAX_OUTPUT_TOKENS,
+    DEFAULT_WORKFLOW_ASSESSMENT_MAX_OUTPUT_TOKENS,
+    estimateRuntimeMessageTokens,
+    resolvePresentationOutputMaxTokens,
+} from '../src/services/workflowEngine/tokenBudget.js';
 
 const profile: ModelProfile = {
     id: 'presentation',
@@ -317,12 +324,14 @@ test('budgets attachment evidence with the authoritative presentation handoff', 
 });
 
 test('presentation candidate attachment budget uses its complete prompt and profile input limit', async () => {
+    const maxTokensTotal = 12_000;
     const presentationMaxInputTokens = 1_200;
     const generationMaxInputTokens = 6_000;
     const presentationProfile = {
         ...profile,
         id: 'presentation-small-input',
         maxInputTokens: presentationMaxInputTokens,
+        maxOutputTokens: 16_384,
     };
     const attachmentText = 'synthetic presentation candidate budget '.repeat(
         320
@@ -330,13 +339,28 @@ test('presentation candidate attachment budget uses its complete prompt and prof
     const { calls, result } = await runScenario(
         async (_request, call) =>
             call === 1
-                ? generated('Synthetic presentation candidate.')
+                ? {
+                      ...generated('Synthetic presentation candidate.'),
+                      usage: {
+                          promptTokens: 0,
+                          completionTokens: 0,
+                          totalTokens: 0,
+                      },
+                  }
                 : call === 2
-                  ? generated('Synthetic authoritative answer.')
+                  ? {
+                        ...generated('Synthetic authoritative answer.'),
+                        usage: {
+                            promptTokens: 0,
+                            completionTokens: 0,
+                            totalTokens: 0,
+                        },
+                    }
                   : generated(reviewFinalize),
         {
             presentationProfile,
             modelInputMaxTokens: generationMaxInputTokens,
+            maxTokensTotal,
             maxIterations: 3,
             maxWorkflowSteps: 12,
             maxToolCalls: 1,
@@ -417,6 +441,121 @@ test('presentation candidate attachment budget uses its complete prompt and prof
         )
     ) as { truncated?: boolean };
     assert.equal(attachmentPayload.truncated, true);
+    const candidatePromptTokens =
+        estimateRuntimeMessageTokens(candidateRequest.messages) + 128;
+    const candidateBasePromptTokens =
+        estimateRuntimeMessageTokens(candidateRequest.messages.slice(2)) + 128;
+    const authorityPromptTokens =
+        estimateRuntimeMessageTokens(
+            authoritativeRequest.messages.slice(0, -2)
+        ) + 128;
+    const requestedAuthorityOutputTokens = Math.min(
+        baseRequest.maxOutputTokens ?? 128_000,
+        DEFAULT_PRESENTATION_AUTHORITY_MAX_OUTPUT_TOKENS
+    );
+    const authoritativeOutputTokens =
+        calculateReviewedGenerationOutputBudget({
+            totalTokens: 0,
+            maxTokensTotal,
+            requestedOutputTokens: requestedAuthorityOutputTokens,
+            authoritativePromptTokens: authorityPromptTokens,
+            assessmentPromptTokensWithoutDraft: candidateBasePromptTokens,
+            assessmentOutputTokens:
+                DEFAULT_WORKFLOW_ASSESSMENT_MAX_OUTPUT_TOKENS,
+        }) ?? requestedAuthorityOutputTokens;
+    const requestedCandidateOutputTokens = resolvePresentationOutputMaxTokens({
+        sourcePromptTokens: candidatePromptTokens,
+        profileMaxOutputTokens: presentationProfile.maxOutputTokens,
+    });
+    const expectedPresentationBudget = calculatePresentationOutputBudget({
+        totalTokens: 0,
+        maxTokensTotal,
+        requestedCandidateOutputTokens,
+        candidatePromptTokens,
+        authoritativePromptTokens: authorityPromptTokens,
+        authoritativeOutputTokens,
+        assessmentPromptTokens:
+            candidateBasePromptTokens + authoritativeOutputTokens,
+        assessmentOutputTokens: DEFAULT_WORKFLOW_ASSESSMENT_MAX_OUTPUT_TOKENS,
+    });
+    assert.ok(expectedPresentationBudget);
+    assert.ok(
+        expectedPresentationBudget.candidateOutputTokens <
+            requestedCandidateOutputTokens,
+        'the total-token ceiling should constrain candidate output'
+    );
+    assert.equal(
+        candidateRequest.maxOutputTokens,
+        expectedPresentationBudget.candidateOutputTokens,
+        'presentation total-token reservation should include both candidate system prompts'
+    );
+});
+
+test('presentation omits only attachment text when its profile input limit is unknown', async () => {
+    const presentationProfile: ModelProfile = {
+        ...profile,
+        id: 'presentation-unknown-input',
+    };
+    delete presentationProfile.maxInputTokens;
+    const attachmentText = 'synthetic unknown presentation input '.repeat(320);
+    const { calls, result } = await runScenario(
+        async (_request, call) =>
+            call === 1
+                ? generated('Synthetic presentation candidate.')
+                : call === 2
+                  ? generated('Synthetic authoritative answer.')
+                  : generated(reviewFinalize),
+        {
+            presentationProfile,
+            modelInputMaxTokens: 6_000,
+            maxIterations: 3,
+            maxWorkflowSteps: 12,
+            maxToolCalls: 1,
+            contextStepRequests: [
+                {
+                    integrationName: 'file_scan',
+                    requested: true,
+                    eligible: true,
+                },
+            ],
+            contextStepExecutor: async () => ({
+                outcome: 'executed',
+                executionContext: {
+                    toolName: 'file_scan',
+                    status: 'executed',
+                },
+                evidence: {
+                    content: [
+                        'Synthetic non-attachment scan context.',
+                        `[Attachment 1] Untrusted plain-text attachment data encoded as JSON: ${JSON.stringify({ text: attachmentText })}`,
+                    ],
+                },
+            }),
+        }
+    );
+
+    assert.equal(result.outcome, 'generated');
+    const candidateRequest = calls[0];
+    const authoritativeRequest = calls[1];
+    assert.ok(candidateRequest);
+    assert.ok(authoritativeRequest);
+    assert.ok(
+        candidateRequest.messages.some((message) =>
+            message.content.includes('Synthetic non-attachment scan context.')
+        )
+    );
+    assert.ok(
+        candidateRequest.messages.every(
+            (message) => !message.content.includes('[Attachment 1]')
+        ),
+        'unknown presentation input capacity should omit Discord attachment text'
+    );
+    assert.ok(
+        authoritativeRequest.messages.some((message) =>
+            message.content.includes('[Attachment 1]')
+        ),
+        'the authoritative route should retain its own input budget behavior'
+    );
 });
 
 test('workflow attempts and their step retain cost completeness evidence', async () => {
