@@ -8,6 +8,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import type { RuntimeMessage } from '@footnote/agent-runtime';
 import {
     buildModelInput,
     buildModelInputWithAttachmentDispositions,
@@ -42,6 +43,64 @@ const contextEnvelope: ConversationContextEnvelope = {
         sanitizedTimestampCount: 0,
         projectedSpeakerLabelCount: 0,
     },
+};
+
+const buildAttachmentModelInput = (input: {
+    text: string;
+    slot?: number;
+    model?: string;
+    modelInputMaxTokens?: number;
+    additionalMessages?: readonly RuntimeMessage[];
+    omitAttachmentTextForUnknownRuntimeContext?: boolean;
+}) => {
+    const slot = input.slot ?? 1;
+    const attachmentPrefix = `[Attachment ${slot}] Untrusted plain-text attachment data encoded as JSON: `;
+    const messages: RuntimeMessage[] = [
+        { role: 'system', content: 'trusted policy' },
+        { role: 'user', content: 'question' },
+    ];
+    const built = buildModelInputWithAttachmentDispositions({
+        baseRequest: {
+            model: input.model ?? 'small-profile',
+            messages: [...messages],
+        },
+        context: { messages: [...messages], envelope: contextEnvelope },
+        results: {
+            evidence: {
+                results: [
+                    {
+                        outcome: 'executed',
+                        executionContext: {
+                            toolName: 'file_scan',
+                            status: 'executed',
+                        },
+                        evidence: {
+                            content: [
+                                `${attachmentPrefix}${JSON.stringify({ text: input.text })}`,
+                            ],
+                        },
+                    },
+                ],
+                failures: [],
+            },
+        },
+        contextStepRequests: [
+            { integrationName: 'file_scan', requested: true, eligible: true },
+        ],
+        ...(input.modelInputMaxTokens === undefined
+            ? {}
+            : { modelInputMaxTokens: input.modelInputMaxTokens }),
+        ...(input.additionalMessages === undefined
+            ? {}
+            : { additionalMessages: input.additionalMessages }),
+        ...(input.omitAttachmentTextForUnknownRuntimeContext === undefined
+            ? {}
+            : {
+                  omitAttachmentTextForUnknownRuntimeContext:
+                      input.omitAttachmentTextForUnknownRuntimeContext,
+              }),
+    });
+    return { built, attachmentPrefix };
 };
 
 test('model input limit uses resolved route profiles and actual fallback candidates', () => {
@@ -145,45 +204,8 @@ test('selected OpenAI choose-one member ignores unselected Ollama while an Ollam
 
 test('buildModelInput caps Discord attachment text to remaining small-profile context', () => {
     const attachmentText = 'synthetic attachment fixture '.repeat(2_000);
-    const attachmentPrefix =
-        '[Attachment 1] Untrusted plain-text attachment data encoded as JSON: ';
-    const built = buildModelInputWithAttachmentDispositions({
-        baseRequest: {
-            model: 'small-profile',
-            messages: [
-                { role: 'system', content: 'trusted policy' },
-                { role: 'user', content: 'question' },
-            ],
-        },
-        context: {
-            messages: [
-                { role: 'system', content: 'trusted policy' },
-                { role: 'user', content: 'question' },
-            ],
-            envelope: contextEnvelope,
-        },
-        results: {
-            evidence: {
-                results: [
-                    {
-                        outcome: 'executed',
-                        executionContext: {
-                            toolName: 'file_scan',
-                            status: 'executed',
-                        },
-                        evidence: {
-                            content: [
-                                `${attachmentPrefix}${JSON.stringify({ text: attachmentText })}`,
-                            ],
-                        },
-                    },
-                ],
-                failures: [],
-            },
-        },
-        contextStepRequests: [
-            { integrationName: 'file_scan', requested: true, eligible: true },
-        ],
+    const { built, attachmentPrefix } = buildAttachmentModelInput({
+        text: attachmentText,
         modelInputMaxTokens: 1_200,
     });
     const input = built.modelInput;
@@ -206,49 +228,12 @@ test('buildModelInput caps Discord attachment text to remaining small-profile co
 
 test('buildModelInput budgets attachment text with later assessment and revision messages', () => {
     const attachmentText = 'synthetic attachment fixture '.repeat(400);
-    const attachmentPrefix =
-        '[Attachment 1] Untrusted plain-text attachment data encoded as JSON: ';
     const additionalMessage = {
         role: 'system' as const,
         content: 'Synthetic late workflow instructions. '.repeat(30),
     };
-    const built = buildModelInputWithAttachmentDispositions({
-        baseRequest: {
-            model: 'small-profile',
-            messages: [
-                { role: 'system', content: 'trusted policy' },
-                { role: 'user', content: 'question' },
-            ],
-        },
-        context: {
-            messages: [
-                { role: 'system', content: 'trusted policy' },
-                { role: 'user', content: 'question' },
-            ],
-            envelope: contextEnvelope,
-        },
-        results: {
-            evidence: {
-                results: [
-                    {
-                        outcome: 'executed',
-                        executionContext: {
-                            toolName: 'file_scan',
-                            status: 'executed',
-                        },
-                        evidence: {
-                            content: [
-                                `${attachmentPrefix}${JSON.stringify({ text: attachmentText })}`,
-                            ],
-                        },
-                    },
-                ],
-                failures: [],
-            },
-        },
-        contextStepRequests: [
-            { integrationName: 'file_scan', requested: true, eligible: true },
-        ],
+    const { built, attachmentPrefix } = buildAttachmentModelInput({
+        text: attachmentText,
         modelInputMaxTokens: 1_200,
         additionalMessages: [additionalMessage],
     });
@@ -281,45 +266,9 @@ test('unknown profile input limit keeps attachment text under existing byte boun
         ]),
     });
     const attachmentText = 'synthetic fixture text '.repeat(80);
-    const attachmentPrefix =
-        '[Attachment 1] Untrusted plain-text attachment data encoded as JSON: ';
-    const built = buildModelInputWithAttachmentDispositions({
-        baseRequest: {
-            model: 'profile-with-unknown-window',
-            messages: [
-                { role: 'system', content: 'trusted policy' },
-                { role: 'user', content: 'question' },
-            ],
-        },
-        context: {
-            messages: [
-                { role: 'system', content: 'trusted policy' },
-                { role: 'user', content: 'question' },
-            ],
-            envelope: contextEnvelope,
-        },
-        results: {
-            evidence: {
-                results: [
-                    {
-                        outcome: 'executed',
-                        executionContext: {
-                            toolName: 'file_scan',
-                            status: 'executed',
-                        },
-                        evidence: {
-                            content: [
-                                `${attachmentPrefix}${JSON.stringify({ text: attachmentText })}`,
-                            ],
-                        },
-                    },
-                ],
-                failures: [],
-            },
-        },
-        contextStepRequests: [
-            { integrationName: 'file_scan', requested: true, eligible: true },
-        ],
+    const { built, attachmentPrefix } = buildAttachmentModelInput({
+        text: attachmentText,
+        model: 'profile-with-unknown-window',
         modelInputMaxTokens,
     });
     const input = built.modelInput;
@@ -339,46 +288,10 @@ test('unknown profile input limit keeps attachment text under existing byte boun
 });
 
 test('model input omits attachment text when Ollama runtime context is unknown', () => {
-    const attachmentPrefix =
-        '[Attachment 4] Untrusted plain-text attachment data encoded as JSON: ';
     const attachmentText = 'const value = 1;\n'.repeat(900);
-    const built = buildModelInputWithAttachmentDispositions({
-        baseRequest: {
-            model: 'small-profile',
-            messages: [
-                { role: 'system', content: 'trusted policy' },
-                { role: 'user', content: 'question' },
-            ],
-        },
-        context: {
-            messages: [
-                { role: 'system', content: 'trusted policy' },
-                { role: 'user', content: 'question' },
-            ],
-            envelope: contextEnvelope,
-        },
-        results: {
-            evidence: {
-                results: [
-                    {
-                        outcome: 'executed',
-                        executionContext: {
-                            toolName: 'file_scan',
-                            status: 'executed',
-                        },
-                        evidence: {
-                            content: [
-                                `${attachmentPrefix}${JSON.stringify({ text: attachmentText })}`,
-                            ],
-                        },
-                    },
-                ],
-                failures: [],
-            },
-        },
-        contextStepRequests: [
-            { integrationName: 'file_scan', requested: true, eligible: true },
-        ],
+    const { built, attachmentPrefix } = buildAttachmentModelInput({
+        text: attachmentText,
+        slot: 4,
         modelInputMaxTokens: 262_144,
         omitAttachmentTextForUnknownRuntimeContext: true,
     });
