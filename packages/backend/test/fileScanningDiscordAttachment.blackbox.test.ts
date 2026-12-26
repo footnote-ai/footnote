@@ -20,7 +20,10 @@ import {
     type ModelDebugCaptureRecord,
 } from '../src/services/modelDebugCapture.js';
 import type { ConversationContextEnvelope } from '../src/services/conversationContextService.js';
-import type { ContextStepExecutorInput } from '../src/services/workflowCore/reviewedChatWorkflow.js';
+import type {
+    ContextStepExecutorInput,
+    ContextStepResult,
+} from '../src/services/workflowCore/reviewedChatWorkflow.js';
 
 const limits = buildServiceSections({}, () => undefined).chatWorkflow
     .contextIntegrations.discordTextAttachments;
@@ -72,11 +75,18 @@ const createRequest = (
     attempt: 1,
 });
 
+type FileScanExecutionResult = Awaited<
+    ReturnType<ReturnType<typeof createFileScanningContextStepExecutor>>
+>;
+
+const normalizeFileScanResult = (
+    execution: FileScanExecutionResult
+): ContextStepResult =>
+    'discordAttachmentReadMetadata' in execution ? execution.result : execution;
+
 const buildModelInputForScan = (
     latestUserInput: string,
-    result: Awaited<
-        ReturnType<ReturnType<typeof createFileScanningContextStepExecutor>>
-    >,
+    result: ContextStepResult,
     attachments: unknown[]
 ) => {
     const messages = [
@@ -156,7 +166,9 @@ test('mixed Discord image and text evidence reaches the model with the expected 
         },
     ];
     const question = 'Summarize the notes and describe the image.';
-    const result = await executor(createRequest(question, attachments));
+    const result = normalizeFileScanResult(
+        await executor(createRequest(question, attachments))
+    );
     const modelInput = buildModelInputForScan(question, result, attachments);
 
     assert.equal(result.outcome, 'executed');
@@ -272,7 +284,9 @@ test('partial reads preserve per-file failures and still produce usable model in
         { kind: 'file', url: urls[6], contentType: 'text/plain' },
     ];
     const question = 'Compare the attached synthetic notes.';
-    const result = await executor(createRequest(question, attachments));
+    const result = normalizeFileScanResult(
+        await executor(createRequest(question, attachments))
+    );
     const modelInput = buildModelInputForScan(question, result, attachments);
 
     assert.equal(result.outcome, 'executed');
@@ -329,17 +343,19 @@ test('a Discord CDN URL on a non-Discord surface is not read as Discord text', a
             return new Response('synthetic data must not be fetched');
         },
     });
-    const result = await executor(
-        createRequest(
-            'Inspect this web attachment.',
-            [
-                {
-                    kind: 'file',
-                    url: 'https://cdn.discordapp.com/attachments/synthetic/web.txt',
-                    contentType: 'text/plain',
-                },
-            ],
-            'web'
+    const result = normalizeFileScanResult(
+        await executor(
+            createRequest(
+                'Inspect this web attachment.',
+                [
+                    {
+                        kind: 'file',
+                        url: 'https://cdn.discordapp.com/attachments/synthetic/web.txt',
+                        contentType: 'text/plain',
+                    },
+                ],
+                'web'
+            )
         )
     );
 
