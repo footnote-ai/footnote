@@ -354,7 +354,8 @@ test('Discord text attachment reads require trusted service auth and an explicit
     const originalFetch = globalThis.fetch;
     const attachmentUrl =
         'https://cdn.discordapp.com/attachments/123/499/meeting-notes.txt';
-    const attachmentText = 'Synthetic trusted attachment content.';
+    const attachmentText = 'x'.repeat(13 * 1024 + 1);
+    assert.equal(Buffer.byteLength(attachmentText), 13 * 1024 + 1);
     let attachmentFetchCalls = 0;
     const generationRequests: GenerationRequest[] = [];
 
@@ -386,7 +387,26 @@ test('Discord text attachment reads require trusted service auth and an explicit
         JSON.stringify(
             createChatRequest({
                 surface: 'discord',
-                trigger: { kind: triggerKind },
+                trigger: {
+                    kind: triggerKind,
+                    ...(triggerKind === 'invoked' && {
+                        addressing: {
+                            participants: [
+                                {
+                                    kind: 'persona' as const,
+                                    relation: 'explicit_mention' as const,
+                                    personaId: 'footnote',
+                                    displayName: 'Footnote',
+                                },
+                            ],
+                            resolution: 'complete' as const,
+                            assistantMentioned: true,
+                            replyToAssistant: false,
+                            otherParticipantMentioned: false,
+                            replyToOtherParticipant: false,
+                        },
+                    }),
+                },
                 attachments: [
                     {
                         kind: 'file',

@@ -1178,7 +1178,11 @@ test('processMessage sends deterministic notices for unread and unsupported Disc
         'https://cdn.discordapp.com/attachments/123/457/meeting-notes.txt';
     const unsupportedAttachmentUrl =
         'https://cdn.discordapp.com/attachments/123/458/appendix.pdf';
-    const sentMessages: string[] = [];
+    const sentMessages: Array<{
+        content: string;
+        directReply: boolean;
+    }> = [];
+    let answerDirectReply: boolean | undefined;
 
     processorAccess.checkRateLimits = async () => ({ allowed: true });
     processorAccess.buildChatRequestFromMessage = async () => ({
@@ -1195,7 +1199,15 @@ test('processMessage sends deterministic notices for unread and unsupported Disc
         },
         recoveredImageContext: null,
     });
-    processorAccess.executeChatAction = async () => true;
+    processorAccess.executeChatAction = async (
+        _message,
+        _responseHandler,
+        _chatResponse,
+        directReply
+    ) => {
+        answerDirectReply = directReply;
+        return true;
+    };
     const discordAttachment = {
         name: 'meeting-notes.txt',
         url: attachmentUrl,
@@ -1236,8 +1248,12 @@ test('processMessage sends deterministic notices for unread and unsupported Disc
             modality: 'text',
             metadata: responseMetadata,
         })) as typeof botApi.chatViaApi;
-    ResponseHandler.prototype.sendMessage = (async (content: string) => {
-        sentMessages.push(content);
+    ResponseHandler.prototype.sendMessage = (async (
+        content: string,
+        _files: Array<{ filename: string; data: string | Buffer }> = [],
+        directReply: boolean = false
+    ) => {
+        sentMessages.push({ content, directReply });
         return { id: 'sent-attachment-note' } as never;
     }) as typeof ResponseHandler.prototype.sendMessage;
     ResponseHandler.prototype.startTyping = async () => undefined;
@@ -1271,9 +1287,17 @@ test('processMessage sends deterministic notices for unread and unsupported Disc
     }
 
     assert.deepEqual(sentMessages, [
-        'Attachment note: Discord attachment 1 could not be read: The text attachment could not be downloaded. Discord attachment 2 could not be read: This attachment format is unsupported for text reading. Readable text formats are UTF-8 .txt, .md/.markdown, .csv/.tsv, .json/.jsonl/.ndjson, .yaml/.yml, .toml, .ini/.conf, .log, and .xml.',
+        {
+            content:
+                'Attachment note: Discord attachment 1 could not be read: The text attachment could not be downloaded. Discord attachment 2 could not be read: This attachment format is unsupported for text reading. Readable text formats are UTF-8 .txt, .md/.markdown, .csv/.tsv, .json/.jsonl/.ndjson, .yaml/.yml, .toml, .ini/.conf, .log, and .xml.',
+            directReply: true,
+        },
     ]);
-    assert.doesNotMatch(sentMessages[0] ?? '', /cdn\.discordapp\.com/u);
+    assert.equal(answerDirectReply, true);
+    assert.doesNotMatch(
+        sentMessages[0]?.content ?? '',
+        /cdn\.discordapp\.com/u
+    );
 });
 
 test('processMessage omits attachment notices after ignored or enforced responses', async () => {
@@ -1680,7 +1704,7 @@ test('buildChatRequestFromMessage keeps incidental attachment messages as catchu
     ]);
 });
 
-test('buildChatRequestFromMessage preserves explicit assistant precedence over other mentions', async () => {
+test('buildChatRequestFromMessage emits invoked for an explicit assistant mention even with other mentions', async () => {
     const processor = createProcessor();
     const processorAccess = processor as unknown as ProcessorPrivateAccess;
     processorAccess.buildRawConversationHistory = async () => [

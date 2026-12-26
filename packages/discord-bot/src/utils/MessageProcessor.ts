@@ -546,7 +546,11 @@ export class MessageProcessor {
                 );
                 if (attachmentNotice) {
                     try {
-                        await responseHandler.sendMessage(attachmentNotice);
+                        await responseHandler.sendMessage(
+                            attachmentNotice,
+                            [],
+                            directReply
+                        );
                     } catch (error) {
                         logger.warn(
                             `Failed to send Discord attachment status for message ${message.id}.`,
