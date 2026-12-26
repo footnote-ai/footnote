@@ -48,6 +48,7 @@ import {
 import type { ConversationContextEnvelope } from '../conversationContextService.js';
 import {
     buildAuthoritativeGenerationRequest,
+    buildPresentationCandidateSystemMessages,
     createPresentationFallback,
     runPresentationCandidate,
     type PresentationConfig,
@@ -2326,6 +2327,29 @@ export const runBoundedReviewWorkflow = async (
             return { status: 'succeeded', outcome: 'skipped' };
         }
         const projected = messagesFor(handlerInput.results);
+        const candidateSystemMessages =
+            buildPresentationCandidateSystemMessages({
+                persona: presentation.persona,
+                caution: presentation.caution,
+                promptVariant:
+                    presentation.config.profile?.presentationGeneration
+                        ?.promptVariant,
+            });
+        const candidateProjection = messagesFor(
+            handlerInput.results,
+            candidateSystemMessages,
+            {
+                // The presentation profile is a separate route. Unknown
+                // capacity must not inherit the authoritative model's limit.
+                maxInputTokens: presentation.config.profile?.maxInputTokens,
+                omitAttachmentTextForUnknownRuntimeContext:
+                    presentation.config.profile?.provider === 'ollama',
+            }
+        );
+        const candidateBaseRequest: GenerationRequest = {
+            ...candidateProjection.request,
+            messages: candidateProjection.messages,
+        };
         const authorityAdmissionRequest =
             boundGenerationRequestToWorkflowBudget({
                 request: projected.request,
@@ -2343,7 +2367,7 @@ export const runBoundedReviewWorkflow = async (
         let effectiveAuthorityOutputTokens: number | undefined;
         const presentationRequest =
             executionLimits.maxTokensTotal >= UNBOUNDED_EXECUTION_LIMIT
-                ? projected.request
+                ? candidateBaseRequest
                 : authorityAdmissionRequest === undefined
                   ? undefined
                   : (() => {
@@ -2353,7 +2377,7 @@ export const runBoundedReviewWorkflow = async (
                             ) + 128;
                         const presentationPromptTokens =
                             estimateRuntimeMessageTokens(
-                                projected.request.messages
+                                candidateBaseRequest.messages
                             ) + 128;
                         const authorityOutputTokens =
                             calculateReviewedGenerationOutputBudget({
@@ -2397,7 +2421,7 @@ export const runBoundedReviewWorkflow = async (
                         return budget === undefined
                             ? undefined
                             : {
-                                  ...projected.request,
+                                  ...candidateBaseRequest,
                                   maxOutputTokens: budget.candidateOutputTokens,
                               };
                     })();

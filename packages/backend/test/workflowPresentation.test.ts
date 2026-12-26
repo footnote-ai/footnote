@@ -118,6 +118,7 @@ const runScenario = async (
         handoffVariant?: 'preserve-candidate' | 'style-reference';
         generationRequest?: GenerationRequest;
         costCompleteness?: 'complete' | 'partial' | 'unknown';
+        presentationProfile?: ModelProfile;
         modelInputMaxTokens?: number;
         contextStepRequests?: Parameters<
             typeof runBoundedReviewWorkflow
@@ -164,6 +165,12 @@ const runScenario = async (
         presentation: {
             config: {
                 ...config,
+                ...(options?.presentationProfile === undefined
+                    ? {}
+                    : {
+                          profile: options.presentationProfile,
+                          profileId: options.presentationProfile.id,
+                      }),
                 handoffVariant: options?.handoffVariant,
             },
             persona: presentationPersona,
@@ -307,6 +314,109 @@ test('budgets attachment evidence with the authoritative presentation handoff', 
     assert.deepEqual(result.modelInputAttachmentDispositions, [
         { slot: 1, modelInputDisposition: 'truncated' },
     ]);
+});
+
+test('presentation candidate attachment budget uses its complete prompt and profile input limit', async () => {
+    const presentationMaxInputTokens = 1_200;
+    const generationMaxInputTokens = 6_000;
+    const presentationProfile = {
+        ...profile,
+        id: 'presentation-small-input',
+        maxInputTokens: presentationMaxInputTokens,
+    };
+    const attachmentText = 'synthetic presentation candidate budget '.repeat(
+        320
+    );
+    const { calls, result } = await runScenario(
+        async (_request, call) =>
+            call === 1
+                ? generated('Synthetic presentation candidate.')
+                : call === 2
+                  ? generated('Synthetic authoritative answer.')
+                  : generated(reviewFinalize),
+        {
+            presentationProfile,
+            modelInputMaxTokens: generationMaxInputTokens,
+            maxIterations: 3,
+            maxWorkflowSteps: 12,
+            maxToolCalls: 1,
+            contextStepRequests: [
+                {
+                    integrationName: 'file_scan',
+                    requested: true,
+                    eligible: true,
+                },
+            ],
+            contextStepExecutor: async () => ({
+                outcome: 'executed',
+                executionContext: {
+                    toolName: 'file_scan',
+                    status: 'executed',
+                },
+                evidence: {
+                    content: [
+                        `[Attachment 1] Untrusted plain-text attachment data encoded as JSON: ${JSON.stringify({ text: attachmentText })}`,
+                    ],
+                },
+            }),
+        }
+    );
+
+    assert.equal(result.outcome, 'generated');
+    assert.equal(result.presentation?.outcome, 'candidate_generated');
+    const candidateRequest = calls[0];
+    const authoritativeRequest = calls[1];
+    assert.ok(candidateRequest);
+    assert.ok(authoritativeRequest);
+    assert.ok(
+        estimateRuntimeMessageTokens(candidateRequest.messages) <=
+            presentationMaxInputTokens,
+        'presentation candidate should fit its profile input limit'
+    );
+    assert.ok(
+        estimateRuntimeMessageTokens(authoritativeRequest.messages) <=
+            generationMaxInputTokens,
+        'authoritative generation should retain its own input limit'
+    );
+    assert.equal(candidateRequest.messages[0]?.role, 'system');
+    assert.match(
+        candidateRequest.messages[0]?.content ?? '',
+        /Return only the draft/u
+    );
+    assert.equal(candidateRequest.messages[1]?.role, 'system');
+    assert.match(
+        candidateRequest.messages[1]?.content ?? '',
+        /Style guidance:/u
+    );
+    assert.equal(
+        candidateRequest.messages.filter(
+            (message) =>
+                message.role === 'system' &&
+                message.content.includes('Return only the draft.')
+        ).length,
+        1
+    );
+    assert.equal(
+        candidateRequest.messages.filter(
+            (message) =>
+                message.role === 'system' &&
+                message.content.includes('Style guidance:')
+        ).length,
+        1
+    );
+    const attachment = candidateRequest.messages.find((message) =>
+        message.content.startsWith(
+            '[Attachment 1] Untrusted plain-text attachment data encoded as JSON: '
+        )
+    );
+    assert.ok(attachment);
+    const attachmentPayload = JSON.parse(
+        attachment.content.slice(
+            '[Attachment 1] Untrusted plain-text attachment data encoded as JSON: '
+                .length
+        )
+    ) as { truncated?: boolean };
+    assert.equal(attachmentPayload.truncated, true);
 });
 
 test('workflow attempts and their step retain cost completeness evidence', async () => {
