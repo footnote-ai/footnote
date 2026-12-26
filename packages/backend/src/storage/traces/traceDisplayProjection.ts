@@ -57,6 +57,7 @@ const PUBLIC_FALLBACK_ROUTE_REASON_CODE = 'search_rerouted_to_fallback_profile';
 
 const OPTIONAL_METADATA_FIELDS = [
     'totalDurationMs',
+    'attachmentActivity',
     'provenanceAssessment',
     'workflow',
     'evaluator',

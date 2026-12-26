@@ -43,6 +43,10 @@ const PROJECT_DOCS_MAX_CHUNKS = 5_000;
 const PROJECT_DOCS_MAX_TOP_K_PER_CATEGORY = 50;
 const PROJECT_DOCS_MAX_MATCHES = 20;
 const PROJECT_DOCS_MAX_TIMEOUT_MS = 30_000;
+const DISCORD_TEXT_ATTACHMENT_MAX_FILES = 8;
+const DISCORD_TEXT_ATTACHMENT_MAX_FILE_BYTES = 256 * 1024;
+const DISCORD_TEXT_ATTACHMENT_MAX_TOTAL_BYTES = 512 * 1024;
+const DISCORD_TEXT_ATTACHMENT_MAX_TIMEOUT_MS = 30_000;
 const parseOptionalWorkflowLimitOverride = (
     value: string | undefined,
     key: string,
@@ -65,6 +69,20 @@ const parseOptionalWorkflowLimitOverride = (
         `Ignoring invalid ${key}. Use a safe integer from ${minimum} through ${maximum}.`
     );
     return undefined;
+};
+
+const parseBoundedPositiveIntEnv = (
+    value: string | undefined,
+    fallback: number,
+    key: string,
+    maximum: number,
+    warn: WarningSink
+): number => {
+    if (value === undefined || value.trim().length === 0) return fallback;
+    return (
+        parseOptionalWorkflowLimitOverride(value, key, 1, maximum, warn) ??
+        fallback
+    );
 };
 
 const parseProjectDocsLimit = (
@@ -147,6 +165,7 @@ export const buildServiceSections = (
 ): Pick<
     RuntimeConfig,
     | 'reflect'
+    | 'discordAdapter'
     | 'agent'
     | 'adminSettings'
     | 'trace'
@@ -161,6 +180,9 @@ export const buildServiceSections = (
             'REFLECT_API_MAX_BODY_BYTES',
             warn
         ),
+    },
+    discordAdapter: {
+        apiToken: parseOptionalTrimmedString(env.DISCORD_ADAPTER_API_TOKEN),
     },
     agent: {
         apiToken: parseOptionalTrimmedString(env.AGENT_API_TOKEN),
@@ -490,6 +512,36 @@ export const buildServiceSections = (
                     8000,
                     'CHAT_CONTEXT_PROJECT_DOCS_TIMEOUT_MS',
                     PROJECT_DOCS_MAX_TIMEOUT_MS,
+                    warn
+                ),
+            },
+            discordTextAttachments: {
+                maxFiles: parseBoundedPositiveIntEnv(
+                    env.CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_MAX_FILES,
+                    envDefaultValues.CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_MAX_FILES,
+                    'CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_MAX_FILES',
+                    DISCORD_TEXT_ATTACHMENT_MAX_FILES,
+                    warn
+                ),
+                maxFileBytes: parseBoundedPositiveIntEnv(
+                    env.CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_MAX_FILE_BYTES,
+                    envDefaultValues.CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_MAX_FILE_BYTES,
+                    'CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_MAX_FILE_BYTES',
+                    DISCORD_TEXT_ATTACHMENT_MAX_FILE_BYTES,
+                    warn
+                ),
+                maxTotalBytes: parseBoundedPositiveIntEnv(
+                    env.CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_MAX_TOTAL_BYTES,
+                    envDefaultValues.CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_MAX_TOTAL_BYTES,
+                    'CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_MAX_TOTAL_BYTES',
+                    DISCORD_TEXT_ATTACHMENT_MAX_TOTAL_BYTES,
+                    warn
+                ),
+                timeoutMs: parseBoundedPositiveIntEnv(
+                    env.CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_TIMEOUT_MS,
+                    envDefaultValues.CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_TIMEOUT_MS,
+                    'CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_TIMEOUT_MS',
+                    DISCORD_TEXT_ATTACHMENT_MAX_TIMEOUT_MS,
                     warn
                 ),
             },

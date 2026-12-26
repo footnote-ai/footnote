@@ -74,6 +74,32 @@ test('template includes all settings_yaml keys', () => {
     }
 });
 
+test('template renders current bounded Discord text attachment defaults', () => {
+    const rendered = renderSettingsTemplateYaml({
+        target: 'local',
+        env: {},
+    });
+    const parsed = parseYamlObject(rendered);
+    const chatWorkflow = parsed['chat-workflow'] as Record<string, unknown>;
+
+    assert.equal(
+        chatWorkflow['chat-context-discord-text-attachment-max-files'],
+        5
+    );
+    assert.equal(
+        chatWorkflow['chat-context-discord-text-attachment-max-file-bytes'],
+        65536
+    );
+    assert.equal(
+        chatWorkflow['chat-context-discord-text-attachment-max-total-bytes'],
+        131072
+    );
+    assert.equal(
+        chatWorkflow['chat-context-discord-text-attachment-timeout-ms'],
+        8000
+    );
+});
+
 test('template excludes secret_env and bootstrap_env paths', () => {
     const rendered = renderSettingsTemplateYaml({
         target: 'local',

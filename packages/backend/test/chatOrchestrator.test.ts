@@ -689,6 +689,128 @@ test('orchestrator carries resolved Execution Contract policy payload through se
     );
 });
 
+test('Discord conversation snapshots and stored trace metadata omit attachment sources', async () => {
+    const attachmentSources = [
+        'https://cdn.discordapp.com/attachments/123/594/meeting-notes.txt?ex=synthetic-exp&is=synthetic-issue&hm=synthetic-signature-1',
+        'https://cdn.discordapp.com/attachments/123/595/clip.mp4?hm=synthetic-signature-2',
+        'https://cdn.discordapp.com/attachments/123/596/broken.txt?hm=synthetic-signature-3',
+        'https://cdn.discordapp.com/attachments/123/597/diagram.png?hm=synthetic-signature-4',
+    ];
+    let capturedConversationSnapshot: string | undefined;
+    let storedTraceMetadata: unknown;
+    const orchestrator = createChatOrchestrator({
+        generationRuntime: createGenerationRuntime(async (request) => {
+            if (request.maxOutputTokens === PLANNER_TOKEN_SENTINEL) {
+                return {
+                    text: JSON.stringify({
+                        action: 'message',
+                        modality: 'text',
+                        requestedCapabilityProfile: 'expressive-generation',
+                        safetyTier: 'Low',
+                        reasoning: 'Respond to the direct request.',
+                        generation: {
+                            reasoningEffort: 'low',
+                            verbosity: 'low',
+                            temperament: {
+                                tightness: 4,
+                                rationale: 3,
+                                attribution: 4,
+                                caution: 3,
+                                extent: 4,
+                            },
+                        },
+                    }),
+                    model: 'gpt-5-mini',
+                };
+            }
+            return {
+                text: 'Synthetic attachment summary.',
+                model: request.model,
+                provenance: 'Inferred',
+                citations: [],
+            };
+        }),
+        storeTrace: async (metadata) => {
+            storedTraceMetadata = metadata;
+        },
+        buildResponseMetadata: (_generationMetadata, runtimeContext) => {
+            capturedConversationSnapshot = runtimeContext.conversationSnapshot;
+            return createMetadata();
+        },
+        defaultModel: runtimeConfig.modelProfiles.defaultProfileId,
+        recordUsage: () => undefined,
+    });
+
+    const response = await orchestrator.runChat(
+        createChatRequest({
+            latestUserInput: 'Summarize these synthetic attachments.',
+            conversation: [
+                {
+                    role: 'user',
+                    content: 'Summarize these synthetic attachments.',
+                },
+            ],
+            attachments: [
+                {
+                    kind: 'file',
+                    url: attachmentSources[0]!,
+                    contentType: 'text/plain',
+                },
+                {
+                    kind: 'file',
+                    url: attachmentSources[1]!,
+                    contentType: 'video/mp4',
+                },
+                {
+                    kind: 'file',
+                    url: attachmentSources[2]!,
+                    contentType: 'text/plain',
+                },
+                {
+                    kind: 'image',
+                    url: attachmentSources[3]!,
+                    contentType: 'image/png',
+                },
+            ],
+        })
+    );
+
+    assert.equal(response.action, 'message');
+    assert.ok(capturedConversationSnapshot);
+    const snapshotText = capturedConversationSnapshot!;
+    const snapshotRequest = JSON.parse(snapshotText.split('\n\n')[0]!) as {
+        request?: {
+            attachments?: Array<Record<string, unknown>>;
+        };
+    };
+    assert.deepEqual(snapshotRequest.request?.attachments, [
+        { slot: 1, kind: 'file' },
+        { slot: 2, kind: 'file' },
+        { slot: 3, kind: 'file' },
+        { slot: 4, kind: 'image' },
+    ]);
+    assert.ok(storedTraceMetadata);
+    for (const value of [snapshotText, JSON.stringify(storedTraceMetadata)]) {
+        for (const source of attachmentSources) {
+            assert.equal(value.includes(source), false);
+        }
+        for (const sensitiveValue of [
+            'meeting-notes.txt',
+            'clip.mp4',
+            'broken.txt',
+            'diagram.png',
+            'synthetic-exp',
+            'synthetic-issue',
+            'synthetic-signature-1',
+            'synthetic-signature-2',
+            'synthetic-signature-3',
+            'synthetic-signature-4',
+        ]) {
+            assert.equal(value.includes(sensitiveValue), false);
+        }
+    }
+});
+
 test('quality profile preserves explicit planner reasoning while planner verbosity applies', async () => {
     let observedReasoningEffort: string | undefined;
     let observedVerbosity: string | undefined;

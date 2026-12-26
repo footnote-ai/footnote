@@ -15,7 +15,12 @@ import type { ChatFailureResponse } from './chatResponses.js';
  */
 export type ServiceAuth = {
     isTrustedService: boolean;
-    authSource: 'x-agent-token' | 'x-trace-token' | 'x-service-token' | null;
+    authSource:
+        | 'x-discord-adapter-token'
+        | 'x-agent-token'
+        | 'x-trace-token'
+        | 'x-service-token'
+        | null;
     rateLimitKey: string | null;
 };
 
@@ -44,10 +49,25 @@ const readHeaderValue = (
 };
 
 /**
- * Trusted server-side callers can authenticate with the shared trace token or
- * a chat-specific service token. Public browser traffic never uses this path.
+ * Trusted server-side callers authenticate with configured service credentials.
+ * The Discord adapter credential has its own source so chat can scope attachment
+ * reads to that adapter. Public browser traffic never uses this path.
  */
 export const getServiceAuth = (req: IncomingMessage): ServiceAuth => {
+    const discordAdapterHeaderValue = readHeaderValue(
+        req.headers['x-discord-adapter-token']
+    );
+    if (
+        runtimeConfig.discordAdapter.apiToken &&
+        discordAdapterHeaderValue === runtimeConfig.discordAdapter.apiToken
+    ) {
+        return {
+            isTrustedService: true,
+            authSource: 'x-discord-adapter-token',
+            rateLimitKey: 'discord-adapter-token',
+        };
+    }
+
     const agentHeaderValue = readHeaderValue(req.headers['x-agent-token']);
     if (
         runtimeConfig.agent.apiToken &&

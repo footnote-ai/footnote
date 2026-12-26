@@ -98,6 +98,7 @@ export type PlannerResultApplierBootstrap = {
 
 const buildAttachmentContextStep = (input: {
     integrationName: string;
+    surface?: PostChatRequest['surface'];
     attachments: PostChatRequest['attachments'];
     latestUserInput: string;
     imageContextScope?: {
@@ -113,6 +114,7 @@ const buildAttachmentContextStep = (input: {
           input: {
               attachments: Record<string, unknown>[];
               latestUserInput: string;
+              surface?: PostChatRequest['surface'];
               imageContextScope?: NonNullable<typeof input.imageContextScope>;
           };
       }
@@ -130,6 +132,7 @@ const buildAttachmentContextStep = (input: {
         input: {
             attachments: (input.attachments ?? []) as Record<string, unknown>[],
             latestUserInput: input.latestUserInput,
+            ...(input.surface !== undefined && { surface: input.surface }),
             ...(input.imageContextScope !== undefined && {
                 imageContextScope: input.imageContextScope,
             }),
@@ -296,6 +299,7 @@ export const createPlannerResultApplier = (
             hasAttachments || hasImageFollowUpReference
                 ? buildAttachmentContextStep({
                       integrationName: FILE_SCAN_INTEGRATION_NAME,
+                      surface: plannerInput.normalizedRequest.surface,
                       attachments: plannerInput.normalizedRequest.attachments,
                       latestUserInput:
                           plannerInput.normalizedRequest.latestUserInput,

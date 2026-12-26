@@ -68,6 +68,31 @@ export type Citation = {
     snippet?: string;
 };
 
+/** Content-free facts about one attachment's processing in a response. */
+export type AttachmentActivity = {
+    slot: number;
+    mediaType?: string;
+    /** Measured bytes for successful text reads, otherwise reported size when known. Does not prove body read. */
+    byteLength?: number;
+    outcome:
+        | 'text_read'
+        | 'image_described'
+        | 'not_read'
+        | 'processing_failed'
+        | 'not_processed';
+    reason?:
+        | 'unsupported_format'
+        | 'invalid_format'
+        | 'invalid_encoding'
+        | 'per_file_limit'
+        | 'combined_limit'
+        | 'timeout'
+        | 'download_failed'
+        | 'workflow_suppressed';
+    modelInputDisposition?:
+        'included' | 'truncated' | 'omitted' | 'not_applicable' | 'unknown';
+};
+
 /**
  * ProvenanceAssessment records how a provenance label was chosen.
  * This is deterministic, serializable, and intended for trace inspection.
@@ -1519,6 +1544,8 @@ type ContextStepBaseResult = {
  */
 export type ContextStepEvidence = {
     content: string[];
+    /** Optional subset safe to include in persisted workflow artifacts. */
+    artifactContent?: string[];
 };
 
 export type ContextStepExecutedResult = ContextStepBaseResult & {
@@ -1876,6 +1903,8 @@ export type ResponseMetadata = {
     staleAfter: string; // ISO timestamp after which the data is stale.
     totalDurationMs?: number; // End-to-end orchestration duration when available.
     citations: Citation[]; // Sources used for the answer.
+    /** Content-free attachment outcomes; never includes filenames, URLs, or content. */
+    attachmentActivity?: AttachmentActivity[];
     provenanceAssessment?: ProvenanceAssessment; // Classification-method disclosure for provenance, including conflicts and limitations.
     execution?: ExecutionEvent[]; // Structural execution record (evaluator/tool/generation events).
     workflow?: WorkflowRecord; // Optional workflow record of bounded multi-step execution; includes planner lineage via plan steps.

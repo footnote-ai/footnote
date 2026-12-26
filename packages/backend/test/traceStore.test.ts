@@ -41,6 +41,10 @@ test('TraceStore round trips metadata with citation URLs', async () => {
                 title: 'String URL source',
                 url: 'https://example.com/string',
             },
+            {
+                title: 'Discord attachment 1 (text)',
+                url: 'urn:footnote:attachment:discord:1',
+            },
         ],
         trace_target: {},
         trace_final: {},
@@ -62,6 +66,11 @@ test('TraceStore round trips metadata with citation URLs', async () => {
             retrieved.citations[1].url,
             'https://example.com/string',
             'string citation should normalize to canonical URL string'
+        );
+        assert.equal(
+            retrieved.citations[2].url,
+            'urn:footnote:attachment:discord:1',
+            'internal Discord attachment reference should round-trip unchanged'
         );
 
         await store.delete(metadata.responseId);

@@ -470,11 +470,16 @@ export type ChatConversationMessage = {
 /**
  * Attachments provide lightweight modality hints without coupling the contract
  * to one surface's event model.
+ *
+ * @api.operationId: postChat
+ * @api.path: POST /api/chat
  */
 export type ChatAttachment = {
     kind: 'image' | 'file';
     url: string;
     contentType?: string;
+    /** Safe reported size in bytes when available; request metadata only. */
+    size?: number;
 };
 
 /**

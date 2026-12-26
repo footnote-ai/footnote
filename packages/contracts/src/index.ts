@@ -26,6 +26,7 @@ export type {
     SafetyTier,
     SafetyRuleId,
     Citation,
+    AttachmentActivity,
     ExecutionStatus,
     ExecutionReasonCode,
     ToolInvocationName,

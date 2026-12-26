@@ -29,6 +29,7 @@ import {
     buildSkippedContextStepResult,
 } from '../../src/services/contextIntegrations/contextStepExecution.js';
 import { runBoundedReviewWorkflowForTest } from './helpers.js';
+import { estimateRuntimeMessageTokens } from '../../src/services/workflowEngine/tokenBudget.js';
 import { formatWebSearchEvidence } from '../../src/services/contextIntegrations/webSearch/webSearchEvidenceFormatting.js';
 
 type SearchRecoveryFixture = {
@@ -317,6 +318,8 @@ const runRecovery = async (input: {
     generationStartedAtMs?: number;
     requestTimePrompt?: string;
     workflowMaxDurationMs?: number;
+    attachmentText?: string;
+    modelInputMaxTokens?: number;
 }) => {
     const requestMessages = [
         { role: 'user' as const, content: input.fixture.userRequest },
@@ -351,6 +354,15 @@ const runRecovery = async (input: {
                   },
               ]
             : []),
+        ...(input.attachmentText === undefined
+            ? []
+            : [
+                  {
+                      integrationName: 'file_scan' as const,
+                      requested: true,
+                      eligible: true,
+                  },
+              ]),
     ];
     const executedQueries: string[] = [];
     const executedIntegrations: string[] = [];
@@ -400,6 +412,7 @@ const runRecovery = async (input: {
             enableAssessment: true,
             enableRevision: true,
         },
+        modelInputMaxTokens: input.modelInputMaxTokens,
         ...(input.presentationEnabled
             ? {
                   presentation: {
@@ -424,6 +437,19 @@ const runRecovery = async (input: {
         contextStepRequests,
         contextStepExecutor: async ({ request, signal }) => {
             executedIntegrations.push(request.integrationName);
+            if (
+                request.integrationName === 'file_scan' &&
+                input.attachmentText !== undefined
+            ) {
+                return buildExecutedContextStepResult({
+                    toolName: 'file_scan',
+                    evidence: {
+                        content: [
+                            `[Attachment 1] Untrusted plain-text attachment data encoded as JSON: ${JSON.stringify({ text: input.attachmentText })}`,
+                        ],
+                    },
+                });
+            }
             if (request.integrationName !== 'web_search') {
                 return buildExecutedContextStepResult({
                     toolName: request.integrationName,
@@ -683,39 +709,54 @@ test('missed initial search is recovered with merged evidence and linked lineage
 
 test('search recovery finishes before an over-budget approved Voice draft is condensed', async () => {
     const requests: GenerationRequest[] = [];
-    const { result, executedQueries } = await withRealtimeWorkflowScope(
-        {
-            sessionCorrelationId: 'voice-search-test',
-            turnId: 'voice-search-turn',
-            onRunStarted: () => undefined,
-            deliveryPolicy: { mode: 'live', maxAnswerTokens: 8 },
-        },
-        () =>
-            runRecovery({
-                fixture: fixtures.missedInitialSearch,
-                maxSearchRecoveryCycles: 1,
-                maxIterations: 3,
-                assessmentDecisions: [
-                    makeDecision(
-                        'search',
-                        fixtures.missedInitialSearch.followUpQuery
-                    ),
-                    makeDecision('finalize'),
-                    makeDecision('finalize'),
-                ],
-                executionLimits: executionLimits({
-                    maxWorkflowSteps: 8,
-                    maxToolCalls: 2,
-                    maxDeliberationCalls: 10,
-                    maxReviewCycles: 4,
-                }),
-                requests,
-            })
-    );
+    const modelInputMaxTokens = 2_400;
+    const { result, executedQueries, executedIntegrations } =
+        await withRealtimeWorkflowScope(
+            {
+                sessionCorrelationId: 'voice-search-test',
+                turnId: 'voice-search-turn',
+                onRunStarted: () => undefined,
+                deliveryPolicy: { mode: 'live', maxAnswerTokens: 8 },
+            },
+            () =>
+                runRecovery({
+                    fixture: fixtures.missedInitialSearch,
+                    maxSearchRecoveryCycles: 1,
+                    maxIterations: 3,
+                    attachmentText:
+                        'synthetic Voice attachment evidence '.repeat(200),
+                    modelInputMaxTokens,
+                    assessmentDecisions: [
+                        makeDecision(
+                            'search',
+                            fixtures.missedInitialSearch.followUpQuery
+                        ),
+                        makeDecision('finalize'),
+                        makeDecision('finalize'),
+                    ],
+                    executionLimits: executionLimits({
+                        maxWorkflowSteps: 8,
+                        maxToolCalls: 2,
+                        maxDeliberationCalls: 10,
+                        maxReviewCycles: 4,
+                    }),
+                    requests,
+                })
+        );
 
     assert.deepEqual(executedQueries, [
         fixtures.missedInitialSearch.followUpQuery,
     ]);
+    assert.equal(result.outcome, 'generated');
+    assert.deepEqual(executedIntegrations, ['web_search']);
+    for (const request of requests) {
+        assert.ok(
+            estimateRuntimeMessageTokens(request.messages) <=
+                modelInputMaxTokens
+        );
+    }
+    // Voice does not admit file_scan, so there is no attachment slot to classify.
+    assert.equal(result.modelInputAttachmentDispositions, undefined);
     assert.deepEqual(
         result.workflowLineage.steps.map((step) => step.stepKind),
         [
@@ -1910,9 +1951,12 @@ test('unrelated runtime toolExecution does not count as native web search', asyn
 
 test('search recovery remains distinct from the existing revise path', async () => {
     const requests: GenerationRequest[] = [];
+    const modelInputMaxTokens = 1_800;
     const { result, executedQueries } = await runRecovery({
         fixture: fixtures.missedInitialSearch,
         maxSearchRecoveryCycles: 1,
+        attachmentText: 'synthetic recovery attachment '.repeat(1_100),
+        modelInputMaxTokens,
         assessmentDecisions: [
             makeDecision('revise'),
             makeDecision('search', 'updated official release schedule'),
@@ -1927,6 +1971,16 @@ test('search recovery remains distinct from the existing revise path', async () 
     });
 
     assert.equal(result.outcome, 'generated');
+    assert.ok(requests.length >= 5);
+    for (const request of requests) {
+        assert.ok(
+            estimateRuntimeMessageTokens(request.messages) <=
+                modelInputMaxTokens
+        );
+    }
+    assert.deepEqual(result.modelInputAttachmentDispositions, [
+        { slot: 1, modelInputDisposition: 'truncated' },
+    ]);
     assert.equal(executedQueries.length, 1);
     const generations = result.workflowLineage.steps.filter(
         (step) => step.stepKind === 'generate'

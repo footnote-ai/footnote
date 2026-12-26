@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
     title: Footnote Backend API
-    version: 1.13.0
+    version: 1.14.0
     license:
         name: MIT + Hippocratic License v3 (HL3-CORE)
         url: docs/LICENSE_STRATEGY.md
@@ -42,14 +42,21 @@ paths:
             operationId: postChat
             x-codeRefs:
                 - packages/backend/src/handlers/chat.ts#createChatHandler
+                - packages/backend/src/handlers/chatAuth.ts#getServiceAuth
+                - packages/api-client/src/chat.ts#createChatApi
+                - packages/discord-bot/src/api/botApi.ts#botApi
                 - packages/web/src/utils/api.ts#chatQuestion
                 - packages/contracts/src/web/types.ts#PostChatRequest
+                - packages/contracts/src/web/types.ts#ChatAttachment
+                - packages/contracts/src/web/schemas.ts#ChatAttachmentSchema
                 - packages/contracts/src/web/types.ts#ChatAssistantIdentity
                 - packages/contracts/src/web/types.ts#PostChatResponse
                 - packages/contracts/src/web/types.ts#ChatMessageActionResponse
                 - packages/contracts/src/web/schemas.ts#PostChatResponseSchema
                 - packages/contracts/src/web/schemas.ts#ChatAssistantIdentitySchema
                 - packages/contracts/src/web/schemas.ts#ResponseMetadataSchema
+                - packages/contracts/src/policy/types.ts#AttachmentActivity
+                - packages/contracts/src/web/schemas.ts#AttachmentActivitySchema
                 - packages/contracts/src/web/schemas.ts#PresentationMetadataSchema
                 - packages/contracts/src/policy/types.ts#PresentationMetadata
                 - packages/contracts/src/policy/types.ts#PresentationSettingsMetadata
@@ -63,6 +70,11 @@ paths:
                 headers.
 
                 Trusted agent callers may use `x-agent-token` with the configured `AGENT_API_TOKEN` secret.
+
+                Discord adapter chat requests use the dedicated `x-discord-adapter-token` credential when configured. A
+                matching backend credential is required before Discord attachment text may be fetched; body fields such
+                as `surface` and `trigger` do not grant that authority. The backend and bot must receive the same
+                secret.
 
                 Send X-Session-Id / X-Turnstile-Token headers when needed for browser traffic.
 
@@ -94,6 +106,7 @@ paths:
             security:
                 - {}
                 - AgentToken: []
+                - DiscordAdapterToken: []
                 - TrustedServiceToken: []
                 - TraceToken: []
             responses:
@@ -727,6 +740,8 @@ paths:
                 - packages/contracts/src/web/types.ts#GetTraceResponse
                 - packages/contracts/src/web/types.ts#GetTraceStaleResponse
                 - packages/contracts/src/web/types.ts#TraceDisplayMetadata
+                - packages/contracts/src/policy/types.ts#AttachmentActivity
+                - packages/contracts/src/web/schemas.ts#AttachmentActivitySchema
             summary: Fetch a stored trace
             description: >
                 Return stored trace metadata by response ID. Malformed nested provenance fields are omitted and listed
@@ -3753,8 +3768,8 @@ components:
                 voicePersona:
                     type: object
                     description: >-
-                        Voice persona and the sources of its settings. Excludes display names,
-                        overlay text and file paths.
+                        Voice persona and the sources of its settings. Excludes display names, overlay text and file
+                        paths.
                     properties:
                         personaId:
                             type: string
@@ -7409,6 +7424,56 @@ components:
                     minimum: 0
                     maximum: 1
             additionalProperties: false
+        AttachmentActivity:
+            type: object
+            required:
+                - slot
+                - outcome
+            properties:
+                slot:
+                    type: integer
+                    minimum: 1
+                    maximum: 8
+                mediaType:
+                    type: string
+                    minLength: 3
+                    maxLength: 127
+                    pattern: '^[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*$'
+                byteLength:
+                    type: integer
+                    minimum: 0
+                    maximum: 262144
+                    description: >-
+                        Safe integer byte count measured from downloaded bytes for successful text reads. Omitted when
+                        unknown. This count does not establish that the attachment body was successfully read.
+                outcome:
+                    type: string
+                    enum:
+                        - text_read
+                        - image_described
+                        - not_read
+                        - processing_failed
+                        - not_processed
+                reason:
+                    type: string
+                    enum:
+                        - unsupported_format
+                        - invalid_format
+                        - invalid_encoding
+                        - per_file_limit
+                        - combined_limit
+                        - timeout
+                        - download_failed
+                        - workflow_suppressed
+                modelInputDisposition:
+                    type: string
+                    enum:
+                        - included
+                        - truncated
+                        - omitted
+                        - not_applicable
+                        - unknown
+            additionalProperties: false
         ResponseMetadataBase:
             type: object
             properties:
@@ -7436,6 +7501,11 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/Citation'
+                attachmentActivity:
+                    description: 'Content-free attachment processing facts; excludes filenames, source URLs, and content.'
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/AttachmentActivity'
                 execution:
                     type: array
                     items:
@@ -8410,6 +8480,11 @@ components:
                   required:
                       - responseId
     securitySchemes:
+        DiscordAdapterToken:
+            type: apiKey
+            in: header
+            name: x-discord-adapter-token
+            description: Dedicated shared secret for authenticated Discord adapter chat ingress.
         TraceToken:
             type: apiKey
             in: header

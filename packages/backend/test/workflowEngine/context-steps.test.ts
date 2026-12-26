@@ -119,6 +119,83 @@ test('runBoundedReviewWorkflow does not emit concrete tool steps in current engi
     );
 });
 
+test('runBoundedReviewWorkflow omits attachment text under unknown Ollama context', async () => {
+    const result = await runBoundedReviewWorkflowForTest({
+        generationRuntime: {
+            kind: 'test-runtime',
+            async generate() {
+                return {
+                    text: 'draft',
+                    model: 'gpt-5-mini',
+                    usage: {
+                        promptTokens: 10,
+                        completionTokens: 5,
+                        totalTokens: 15,
+                    },
+                    provenance: 'Inferred',
+                    citations: [],
+                };
+            },
+        },
+        generationRequest: {
+            model: 'gpt-5-mini',
+            messages: [
+                { role: 'user', content: 'Use the synthetic attachment.' },
+            ],
+        },
+        messagesWithHints: [
+            { role: 'user', content: 'Use the synthetic attachment.' },
+        ],
+        generationStartedAtMs: Date.now(),
+        workflowConfig: {
+            workflowName: 'message_reviewed',
+            maxIterations: 1,
+            maxDurationMs: 15000,
+        },
+        workflowPolicy: {
+            enablePlanning: false,
+            enableToolUse: true,
+            enableReplanning: false,
+            enableGeneration: true,
+            enableAssessment: false,
+            enableRevision: false,
+        },
+        contextStepRequests: [
+            { integrationName: 'file_scan', requested: true, eligible: true },
+        ],
+        contextStepExecutor: async () => ({
+            outcome: 'executed',
+            executionContext: {
+                toolName: 'file_scan',
+                status: 'executed',
+            },
+            evidence: {
+                content: [
+                    '[Attachment 4] Untrusted plain-text attachment data encoded as JSON: {"text":"synthetic fixture text"}',
+                ],
+            },
+        }),
+        modelInputMaxTokens: 262_144,
+        omitAttachmentTextForUnknownRuntimeContext: true,
+        captureUsage: (generationResult) => ({
+            model: generationResult.model ?? 'gpt-5-mini',
+            promptTokens: generationResult.usage?.promptTokens ?? 0,
+            completionTokens: generationResult.usage?.completionTokens ?? 0,
+            totalTokens: generationResult.usage?.totalTokens ?? 0,
+            estimatedCost: {
+                inputCostUsd: 0,
+                outputCostUsd: 0,
+                totalCostUsd: 0,
+            },
+        }),
+    });
+
+    assert.equal(result.outcome, 'generated');
+    assert.deepEqual(result.modelInputAttachmentDispositions, [
+        { slot: 4, modelInputDisposition: 'omitted' },
+    ]);
+});
+
 test('canonical context Attempt metadata retains bounded TrustGraph facts without retrieved content', async () => {
     const targetExecution = {
         targetId: 'archive',
@@ -212,10 +289,15 @@ test('canonical context Attempt metadata retains bounded TrustGraph facts withou
     );
 });
 
-test('runBoundedReviewWorkflow executes injected context step and records context artifacts before generation', async () => {
+test('runBoundedReviewWorkflow keeps model evidence out of persisted artifacts when requested', async () => {
+    const privateAttachmentText =
+        'Synthetic private attachment text stays in model context only.';
+    const safeArtifact = '[Attachment 1] Discord text attachment was read.';
+    let generationMessages: readonly { role: string; content: unknown }[] = [];
     const generationRuntime: GenerationRuntime = {
         kind: 'test-runtime',
-        async generate() {
+        async generate(request) {
+            generationMessages = request.messages;
             return {
                 text: 'draft',
                 model: 'gpt-5-mini',
@@ -256,21 +338,32 @@ test('runBoundedReviewWorkflow executes injected context step and records contex
         },
         contextStepRequests: [
             {
-                integrationName: 'weather_forecast',
+                integrationName: 'file_scan',
                 requested: true,
                 eligible: true,
-                input: { location: 'Indianapolis' },
+                input: {
+                    surface: 'discord',
+                    latestUserInput: 'Please read this synthetic attachment.',
+                    attachments: [
+                        {
+                            kind: 'file',
+                            url: 'https://cdn.discordapp.com/attachments/123/487/notes.txt',
+                            contentType: 'text/plain',
+                        },
+                    ],
+                },
             },
         ],
         contextStepExecutor: async () => ({
             outcome: 'executed',
             executionContext: {
-                toolName: 'weather_forecast',
+                toolName: 'file_scan',
                 status: 'executed',
                 durationMs: 4,
             },
             evidence: {
-                content: ['weather_context: clear skies'],
+                content: [privateAttachmentText],
+                artifactContent: [safeArtifact],
             },
         }),
         captureUsage: (generationResult) => ({
@@ -292,9 +385,13 @@ test('runBoundedReviewWorkflow executes injected context step and records contex
     );
     assert.ok(toolStep);
     assert.equal(toolStep.outcome.status, 'executed');
-    assert.deepEqual(toolStep.outcome.artifacts, [
-        'weather_context: clear skies',
-    ]);
+    assert.deepEqual(toolStep.outcome.artifacts, [safeArtifact]);
+    assert.equal(
+        generationMessages.some(
+            (message) => message.content === privateAttachmentText
+        ),
+        true
+    );
 });
 
 test('runBoundedReviewWorkflow preserves backend-injected context steps after planner continuation', async () => {
@@ -1414,6 +1511,86 @@ test('runBoundedReviewWorkflow stops before generation when injected context ste
     );
 });
 
+test('runBoundedReviewWorkflow preserves measured attachment metadata when generation is skipped', async () => {
+    let generationCalls = 0;
+    const result = await runBoundedReviewWorkflowForTest({
+        generationRuntime: {
+            kind: 'test-runtime',
+            async generate() {
+                generationCalls += 1;
+                return {
+                    text: 'Unexpected draft.',
+                    model: 'gpt-5-mini',
+                    provenance: 'Inferred',
+                    citations: [],
+                };
+            },
+        },
+        generationRequest: {
+            model: 'gpt-5-mini',
+            messages: [{ role: 'user', content: 'Use the attached file.' }],
+        },
+        messagesWithHints: [
+            { role: 'user', content: 'Use the attached file.' },
+        ],
+        generationStartedAtMs: Date.now(),
+        workflowConfig: {
+            workflowName: 'message_reviewed',
+            maxIterations: 0,
+            maxDurationMs: 15_000,
+        },
+        workflowPolicy: {
+            enablePlanning: false,
+            enableToolUse: true,
+            enableReplanning: false,
+            enableGeneration: false,
+            enableAssessment: false,
+            enableRevision: false,
+        },
+        contextStepRequests: [
+            {
+                integrationName: 'file_scan',
+                requested: true,
+                eligible: true,
+                input: {
+                    surface: 'discord',
+                    latestUserInput: 'Use the attached file.',
+                    attachments: [],
+                },
+            },
+        ],
+        contextStepExecutor: async () => ({
+            result: {
+                outcome: 'executed',
+                executionContext: {
+                    toolName: 'file_scan',
+                    status: 'executed',
+                },
+                evidence: { content: ['Synthetic safe file scan result.'] },
+            },
+            discordAttachmentReadMetadata: [{ slot: 1, byteLength: 37 }],
+        }),
+        captureUsage: () => ({
+            model: 'gpt-5-mini',
+            promptTokens: 0,
+            completionTokens: 0,
+            totalTokens: 0,
+            estimatedCost: {
+                inputCostUsd: 0,
+                outputCostUsd: 0,
+                totalCostUsd: 0,
+            },
+        }),
+    });
+
+    assert.equal(result.outcome, 'no_generation');
+    assert.equal(generationCalls, 0);
+    assert.deepEqual(result.discordAttachmentReadMetadata, [
+        { slot: 1, byteLength: 37 },
+    ]);
+    assert.equal(result.modelInputAttachmentDispositions, undefined);
+});
+
 test('runBoundedReviewWorkflow keeps planning valid without retrieval for a terminal action', async () => {
     let generationCalls = 0;
     const generationRuntime: GenerationRuntime = {
@@ -1558,6 +1735,9 @@ test('runBoundedReviewWorkflow keeps planning valid without retrieval for a term
         throw new Error('Expected terminal action outcome');
     }
     assert.equal(result.terminalAction.responseAction, 'react');
+    assert.equal(result.plannerStepResult?.plan.action, 'react');
+    assert.equal(result.planContinuation?.continuation, 'terminal_action');
+    assert.equal(result.modelInputAttachmentDispositions, undefined);
     assert.equal(result.workflowLineage.terminationReason, 'goal_satisfied');
     assert.equal(
         result.workflowLineage.steps.some((step) => step.stepKind === 'tool'),

@@ -136,6 +136,200 @@ test('captures exact runtime messages and output under canonical Attempt identit
     ]);
 });
 
+test('opted-in model debug capture excludes Discord attachment text and related output', async () => {
+    const previous = process.env.FOOTNOTE_DEBUG_CAPTURE_MODEL_IO;
+    const attachmentText = 'synthetic attachment payload for capture test';
+    const records: import('../src/services/modelDebugCapture.js').ModelDebugCaptureRecord[] =
+        [];
+    let runtimeInput = '';
+    const runtime = createModelDebugCapturingRuntime({
+        kind: 'test-runtime',
+        async generate(request) {
+            runtimeInput = JSON.stringify(request.messages);
+            return { text: `Quoted attachment: ${attachmentText}` };
+        },
+    });
+
+    process.env.FOOTNOTE_DEBUG_CAPTURE_MODEL_IO = 'true';
+    try {
+        assert.equal(isModelDebugCaptureEnabled(), true);
+        await withModelDebugCaptureSession(
+            {
+                runId: 'run-attachment-redaction',
+                records,
+                omittedInvocationCount: 0,
+            },
+            () =>
+                withModelDebugAttempt({ stepId: 'generate', attempt: 1 }, () =>
+                    runtime.generate({
+                        messages: [
+                            { role: 'user', content: 'Summarize the file.' },
+                            {
+                                role: 'user',
+                                content: `[Attachment 1] Untrusted plain-text attachment data encoded as JSON: ${JSON.stringify(
+                                    { text: attachmentText }
+                                )}`,
+                            },
+                        ],
+                    })
+                )
+        );
+    } finally {
+        if (previous === undefined) {
+            delete process.env.FOOTNOTE_DEBUG_CAPTURE_MODEL_IO;
+        } else {
+            process.env.FOOTNOTE_DEBUG_CAPTURE_MODEL_IO = previous;
+        }
+    }
+
+    assert.match(runtimeInput, new RegExp(attachmentText, 'u'));
+    assert.equal(records.length, 1);
+    assert.equal(records[0]?.inputRedacted, true);
+    assert.equal(records[0]?.outputRedacted, true);
+    assert.doesNotMatch(
+        records[0]?.inputText ?? '',
+        /synthetic attachment payload/u
+    );
+    assert.doesNotMatch(
+        records[0]?.outputText ?? '',
+        /synthetic attachment payload/u
+    );
+    assert.match(
+        records[0]?.inputText ?? '',
+        /input omitted from debug capture/u
+    );
+    assert.match(
+        records[0]?.outputText ?? '',
+        /model output omitted from debug capture/u
+    );
+});
+
+test('marked attachment requests and follow-up calls keep debug inputs and outputs suppressed', async () => {
+    const previous = process.env.FOOTNOTE_DEBUG_CAPTURE_MODEL_IO;
+    const attachmentText = 'synthetic quoted attachment evidence';
+    const records: import('../src/services/modelDebugCapture.js').ModelDebugCaptureRecord[] =
+        [];
+    const runtimeInputs: string[] = [];
+    const outputs = [
+        `Initial answer quotes ${attachmentText}`,
+        `Assessment quotes ${attachmentText}`,
+        `Recovery draft quotes ${attachmentText}`,
+    ];
+    let invocation = 0;
+    const runtime = createModelDebugCapturingRuntime({
+        kind: 'test-runtime',
+        async generate(request) {
+            runtimeInputs.push(JSON.stringify(request.messages));
+            return { text: outputs[invocation++] ?? 'unused output' };
+        },
+    });
+
+    process.env.FOOTNOTE_DEBUG_CAPTURE_MODEL_IO = 'true';
+    try {
+        await withModelDebugCaptureSession(
+            {
+                runId: 'run-attachment-follow-up-redaction',
+                records,
+                omittedInvocationCount: 0,
+            },
+            async () => {
+                await withModelDebugAttempt(
+                    { stepId: 'generate', attempt: 1 },
+                    () =>
+                        runtime.generate({
+                            messages: [
+                                {
+                                    role: 'user',
+                                    content: `[Attachment 1] Untrusted plain-text attachment data encoded as JSON: ${JSON.stringify(
+                                        { text: attachmentText }
+                                    )}`,
+                                },
+                                {
+                                    role: 'assistant',
+                                    content: `Draft answer already quotes ${attachmentText}`,
+                                },
+                            ],
+                        })
+                );
+                await withModelDebugAttempt(
+                    { stepId: 'assess', attempt: 1 },
+                    () =>
+                        runtime.generate({
+                            messages: [
+                                {
+                                    role: 'assistant',
+                                    content: `Draft answer: ${attachmentText}`,
+                                },
+                            ],
+                        })
+                );
+                await withModelDebugAttempt(
+                    { stepId: 'revise', attempt: 2 },
+                    () =>
+                        runtime.generate({
+                            messages: [
+                                {
+                                    role: 'user',
+                                    content:
+                                        'Recovery prompt without original evidence.',
+                                },
+                                {
+                                    role: 'assistant',
+                                    content: `Recovered draft: ${attachmentText}`,
+                                },
+                            ],
+                        })
+                );
+            }
+        );
+    } finally {
+        if (previous === undefined) {
+            delete process.env.FOOTNOTE_DEBUG_CAPTURE_MODEL_IO;
+        } else {
+            process.env.FOOTNOTE_DEBUG_CAPTURE_MODEL_IO = previous;
+        }
+    }
+
+    assert.equal(runtimeInputs.length, 3);
+    assert.ok(runtimeInputs.every((input) => input.includes(attachmentText)));
+    assert.equal(records.length, 3);
+    assert.deepEqual(
+        records.map((record) => record.inputRedacted),
+        [true, true, true]
+    );
+    assert.deepEqual(
+        records.map((record) => record.outputRedacted),
+        [true, true, true]
+    );
+    assert.ok(
+        records.every(
+            (record) =>
+                !record.inputText.includes(attachmentText) &&
+                !record.outputText?.includes(attachmentText)
+        )
+    );
+    assert.match(
+        records[0]?.inputText ?? '',
+        /input omitted from debug capture/u
+    );
+    assert.match(
+        records[1]?.inputText ?? '',
+        /input omitted from debug capture/u
+    );
+    assert.match(
+        records[2]?.inputText ?? '',
+        /input omitted from debug capture/u
+    );
+    assert.match(
+        records[1]?.outputText ?? '',
+        /model output omitted from debug capture/u
+    );
+    assert.match(
+        records[2]?.outputText ?? '',
+        /model output omitted from debug capture/u
+    );
+});
+
 test('model debug capture is disabled unless the backend opt-in is exactly true', () => {
     const previous = process.env.FOOTNOTE_DEBUG_CAPTURE_MODEL_IO;
     try {

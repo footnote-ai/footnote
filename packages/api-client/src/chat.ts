@@ -19,6 +19,7 @@ import {
 
 export type CreateChatApiOptions = {
     traceApiToken?: string;
+    discordAdapterToken?: string;
 };
 
 export type UnknownChatActionResponse = {
@@ -61,7 +62,7 @@ const isChatApiResponse = (value: unknown): value is DiscordChatApiResponse =>
 
 export const createChatApi = (
     requestJson: ApiRequester,
-    { traceApiToken }: CreateChatApiOptions = {}
+    { traceApiToken, discordAdapterToken }: CreateChatApiOptions = {}
 ): ChatApi => {
     /**
      * @api.operationId: getChatProfiles
@@ -95,6 +96,9 @@ export const createChatApi = (
     ): Promise<DiscordChatApiResponse> => {
         const headers: Record<string, string> = {};
 
+        if (discordAdapterToken) {
+            headers['X-Discord-Adapter-Token'] = discordAdapterToken;
+        }
         if (traceApiToken) {
             headers['X-Trace-Token'] = traceApiToken;
         }

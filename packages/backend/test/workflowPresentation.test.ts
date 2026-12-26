@@ -19,6 +19,14 @@ import {
 } from '../src/services/workflowCore/reviewedChatWorkflow.js';
 import type { PresentationConfig } from '../src/services/presentation.js';
 import type { ConversationContextEnvelope } from '../src/services/conversationContextService.js';
+import {
+    calculatePresentationOutputBudget,
+    calculateReviewedGenerationOutputBudget,
+    DEFAULT_PRESENTATION_AUTHORITY_MAX_OUTPUT_TOKENS,
+    DEFAULT_WORKFLOW_ASSESSMENT_MAX_OUTPUT_TOKENS,
+    estimateRuntimeMessageTokens,
+    resolvePresentationOutputMaxTokens,
+} from '../src/services/workflowEngine/tokenBudget.js';
 
 const profile: ModelProfile = {
     id: 'presentation',
@@ -112,10 +120,19 @@ const runScenario = async (
         workflowPolicy?: typeof policy;
         maxIterations?: number;
         maxWorkflowSteps?: number;
+        maxToolCalls?: number;
         maxTokensTotal?: number;
         handoffVariant?: 'preserve-candidate' | 'style-reference';
         generationRequest?: GenerationRequest;
         costCompleteness?: 'complete' | 'partial' | 'unknown';
+        presentationProfile?: ModelProfile;
+        modelInputMaxTokens?: number;
+        contextStepRequests?: Parameters<
+            typeof runBoundedReviewWorkflow
+        >[0]['contextStepRequests'];
+        contextStepExecutor?: Parameters<
+            typeof runBoundedReviewWorkflow
+        >[0]['contextStepExecutor'];
     }
 ) => {
     const calls: GenerationRequest[] = [];
@@ -141,17 +158,26 @@ const runScenario = async (
             maxDurationMs: 1000,
             executionLimits: {
                 maxWorkflowSteps: options?.maxWorkflowSteps ?? 8,
-                maxToolCalls: 0,
+                maxToolCalls: options?.maxToolCalls ?? 0,
                 maxDeliberationCalls: 4,
                 maxTokensTotal: options?.maxTokensTotal ?? 50_000,
                 maxDurationMs: 1000,
             },
         },
         workflowPolicy: options?.workflowPolicy ?? policy,
+        modelInputMaxTokens: options?.modelInputMaxTokens,
+        contextStepRequests: options?.contextStepRequests,
+        contextStepExecutor: options?.contextStepExecutor,
         captureUsage: (value) => usage(value, options?.costCompleteness),
         presentation: {
             config: {
                 ...config,
+                ...(options?.presentationProfile === undefined
+                    ? {}
+                    : {
+                          profile: options.presentationProfile,
+                          profileId: options.presentationProfile.id,
+                      }),
                 handoffVariant: options?.handoffVariant,
             },
             persona: presentationPersona,
@@ -238,6 +264,298 @@ test('runs candidate, authoritative generation, and ordinary assessment in order
                 parentCandidateId: result.responseCandidates?.[0]?.id,
             },
         ]
+    );
+});
+
+test('budgets attachment evidence with the authoritative presentation handoff', async () => {
+    const modelInputMaxTokens = 1_600;
+    const attachmentText = 'synthetic presentation attachment '.repeat(1_100);
+    const { calls, result } = await runScenario(
+        async (_request, call) =>
+            call === 1
+                ? generated('Synthetic presentation candidate.')
+                : call === 2
+                  ? generated('Synthetic authoritative answer.')
+                  : generated(reviewFinalize),
+        {
+            modelInputMaxTokens,
+            maxIterations: 3,
+            maxWorkflowSteps: 12,
+            maxToolCalls: 1,
+            contextStepRequests: [
+                {
+                    integrationName: 'file_scan',
+                    requested: true,
+                    eligible: true,
+                },
+            ],
+            contextStepExecutor: async () => ({
+                outcome: 'executed',
+                executionContext: {
+                    toolName: 'file_scan',
+                    status: 'executed',
+                },
+                evidence: {
+                    content: [
+                        `[Attachment 1] Untrusted plain-text attachment data encoded as JSON: ${JSON.stringify({ text: attachmentText })}`,
+                    ],
+                },
+            }),
+        }
+    );
+
+    assert.equal(result.outcome, 'generated');
+    assert.equal(result.presentation?.outcome, 'candidate_generated');
+    assert.ok(calls.length >= 2);
+    const authoritativeRequest = calls[1];
+    assert.ok(authoritativeRequest);
+    assert.ok(
+        estimateRuntimeMessageTokens(authoritativeRequest.messages) <=
+            modelInputMaxTokens
+    );
+    assert.ok(
+        authoritativeRequest.messages.some((message) =>
+            message.content.includes('PRESENTATION CANDIDATE')
+        )
+    );
+    assert.deepEqual(result.modelInputAttachmentDispositions, [
+        { slot: 1, modelInputDisposition: 'truncated' },
+    ]);
+});
+
+test('presentation candidate attachment budget uses its complete prompt and profile input limit', async () => {
+    const maxTokensTotal = 12_000;
+    const presentationMaxInputTokens = 1_200;
+    const generationMaxInputTokens = 6_000;
+    const presentationProfile = {
+        ...profile,
+        id: 'presentation-small-input',
+        maxInputTokens: presentationMaxInputTokens,
+        maxOutputTokens: 16_384,
+        presentationGeneration: { maxOutputTokens: 16_384 },
+    };
+    const attachmentText = 'synthetic presentation candidate budget '.repeat(
+        320
+    );
+    const { calls, result } = await runScenario(
+        async (_request, call) =>
+            call === 1
+                ? {
+                      ...generated('Synthetic presentation candidate.'),
+                      usage: {
+                          promptTokens: 0,
+                          completionTokens: 0,
+                          totalTokens: 0,
+                      },
+                  }
+                : call === 2
+                  ? {
+                        ...generated('Synthetic authoritative answer.'),
+                        usage: {
+                            promptTokens: 0,
+                            completionTokens: 0,
+                            totalTokens: 0,
+                        },
+                    }
+                  : generated(reviewFinalize),
+        {
+            presentationProfile,
+            modelInputMaxTokens: generationMaxInputTokens,
+            maxTokensTotal,
+            maxIterations: 3,
+            maxWorkflowSteps: 12,
+            maxToolCalls: 1,
+            contextStepRequests: [
+                {
+                    integrationName: 'file_scan',
+                    requested: true,
+                    eligible: true,
+                },
+            ],
+            contextStepExecutor: async () => ({
+                outcome: 'executed',
+                executionContext: {
+                    toolName: 'file_scan',
+                    status: 'executed',
+                },
+                evidence: {
+                    content: [
+                        `[Attachment 1] Untrusted plain-text attachment data encoded as JSON: ${JSON.stringify({ text: attachmentText })}`,
+                    ],
+                },
+            }),
+        }
+    );
+
+    assert.equal(result.outcome, 'generated');
+    assert.equal(result.presentation?.outcome, 'candidate_generated');
+    const candidateRequest = calls[0];
+    const authoritativeRequest = calls[1];
+    assert.ok(candidateRequest);
+    assert.ok(authoritativeRequest);
+    assert.ok(
+        estimateRuntimeMessageTokens(candidateRequest.messages) <=
+            presentationMaxInputTokens,
+        'presentation candidate should fit its profile input limit'
+    );
+    assert.ok(
+        estimateRuntimeMessageTokens(authoritativeRequest.messages) <=
+            generationMaxInputTokens,
+        'authoritative generation should retain its own input limit'
+    );
+    assert.equal(candidateRequest.messages[0]?.role, 'system');
+    assert.match(
+        candidateRequest.messages[0]?.content ?? '',
+        /Return only the draft/u
+    );
+    assert.equal(candidateRequest.messages[1]?.role, 'system');
+    assert.match(
+        candidateRequest.messages[1]?.content ?? '',
+        /Style guidance:/u
+    );
+    assert.equal(
+        candidateRequest.messages.filter(
+            (message) =>
+                message.role === 'system' &&
+                message.content.includes('Return only the draft.')
+        ).length,
+        1
+    );
+    assert.equal(
+        candidateRequest.messages.filter(
+            (message) =>
+                message.role === 'system' &&
+                message.content.includes('Style guidance:')
+        ).length,
+        1
+    );
+    const attachment = candidateRequest.messages.find((message) =>
+        message.content.startsWith(
+            '[Attachment 1] Untrusted plain-text attachment data encoded as JSON: '
+        )
+    );
+    assert.ok(attachment);
+    const attachmentPayload = JSON.parse(
+        attachment.content.slice(
+            '[Attachment 1] Untrusted plain-text attachment data encoded as JSON: '
+                .length
+        )
+    ) as { truncated?: boolean };
+    assert.equal(attachmentPayload.truncated, true);
+    const candidatePromptTokens =
+        estimateRuntimeMessageTokens(candidateRequest.messages) + 128;
+    const candidateBasePromptTokens =
+        estimateRuntimeMessageTokens(candidateRequest.messages.slice(2)) + 128;
+    const authorityPromptTokens =
+        estimateRuntimeMessageTokens(
+            authoritativeRequest.messages.slice(0, -2)
+        ) + 128;
+    const requestedAuthorityOutputTokens = Math.min(
+        baseRequest.maxOutputTokens ?? 128_000,
+        DEFAULT_PRESENTATION_AUTHORITY_MAX_OUTPUT_TOKENS
+    );
+    const authoritativeOutputTokens =
+        calculateReviewedGenerationOutputBudget({
+            totalTokens: 0,
+            maxTokensTotal,
+            requestedOutputTokens: requestedAuthorityOutputTokens,
+            authoritativePromptTokens: authorityPromptTokens,
+            assessmentPromptTokensWithoutDraft: candidateBasePromptTokens,
+            assessmentOutputTokens:
+                DEFAULT_WORKFLOW_ASSESSMENT_MAX_OUTPUT_TOKENS,
+        }) ?? requestedAuthorityOutputTokens;
+    const requestedCandidateOutputTokens = resolvePresentationOutputMaxTokens({
+        sourcePromptTokens: candidatePromptTokens,
+        profileMaxOutputTokens: presentationProfile.maxOutputTokens,
+    });
+    const expectedPresentationBudget = calculatePresentationOutputBudget({
+        totalTokens: 0,
+        maxTokensTotal,
+        requestedCandidateOutputTokens,
+        candidatePromptTokens,
+        authoritativePromptTokens: authorityPromptTokens,
+        authoritativeOutputTokens,
+        assessmentPromptTokens:
+            candidateBasePromptTokens + authoritativeOutputTokens,
+        assessmentOutputTokens: DEFAULT_WORKFLOW_ASSESSMENT_MAX_OUTPUT_TOKENS,
+    });
+    assert.ok(expectedPresentationBudget);
+    assert.ok(
+        expectedPresentationBudget.candidateOutputTokens <
+            requestedCandidateOutputTokens,
+        'the total-token ceiling should constrain candidate output'
+    );
+    assert.equal(
+        candidateRequest.maxOutputTokens,
+        expectedPresentationBudget.candidateOutputTokens,
+        'presentation total-token reservation should include both candidate system prompts'
+    );
+});
+
+test('presentation omits only attachment text when its profile input limit is unknown', async () => {
+    const presentationProfile: ModelProfile = {
+        ...profile,
+        id: 'presentation-unknown-input',
+    };
+    delete presentationProfile.maxInputTokens;
+    const attachmentText = 'synthetic unknown presentation input '.repeat(320);
+    const { calls, result } = await runScenario(
+        async (_request, call) =>
+            call === 1
+                ? generated('Synthetic presentation candidate.')
+                : call === 2
+                  ? generated('Synthetic authoritative answer.')
+                  : generated(reviewFinalize),
+        {
+            presentationProfile,
+            modelInputMaxTokens: 6_000,
+            maxIterations: 3,
+            maxWorkflowSteps: 12,
+            maxToolCalls: 1,
+            contextStepRequests: [
+                {
+                    integrationName: 'file_scan',
+                    requested: true,
+                    eligible: true,
+                },
+            ],
+            contextStepExecutor: async () => ({
+                outcome: 'executed',
+                executionContext: {
+                    toolName: 'file_scan',
+                    status: 'executed',
+                },
+                evidence: {
+                    content: [
+                        'Synthetic non-attachment scan context.',
+                        `[Attachment 1] Untrusted plain-text attachment data encoded as JSON: ${JSON.stringify({ text: attachmentText })}`,
+                    ],
+                },
+            }),
+        }
+    );
+
+    assert.equal(result.outcome, 'generated');
+    const candidateRequest = calls[0];
+    const authoritativeRequest = calls[1];
+    assert.ok(candidateRequest);
+    assert.ok(authoritativeRequest);
+    assert.ok(
+        candidateRequest.messages.some((message) =>
+            message.content.includes('Synthetic non-attachment scan context.')
+        )
+    );
+    assert.ok(
+        candidateRequest.messages.every(
+            (message) => !message.content.includes('[Attachment 1]')
+        ),
+        'unknown presentation input capacity should omit Discord attachment text'
+    );
+    assert.ok(
+        authoritativeRequest.messages.some((message) =>
+            message.content.includes('[Attachment 1]')
+        ),
+        'the authoritative route should retain its own input budget behavior'
     );
 });
 

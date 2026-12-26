@@ -58,6 +58,7 @@ export const buildRuntimeConfig = (
     const web = buildWebSection(effectiveEnv, warn);
     const {
         reflect,
+        discordAdapter,
         agent,
         adminSettings,
         trace,
@@ -95,6 +96,7 @@ export const buildRuntimeConfig = (
         csp: web.csp,
         publicContext: web.publicContext,
         reflect,
+        discordAdapter,
         agent,
         adminSettings,
         trace,

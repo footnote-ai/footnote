@@ -37,6 +37,7 @@ type MutableEnv = NodeJS.ProcessEnv & {
     TURNSTILE_SITE_KEY?: string;
     TURNSTILE_ALLOWED_HOSTNAMES?: string;
     AGENT_API_TOKEN?: string;
+    DISCORD_ADAPTER_API_TOKEN?: string;
     TRACE_API_TOKEN?: string;
     REFLECT_SERVICE_TOKEN?: string;
     REFLECT_SERVICE_RATE_LIMIT?: string;
@@ -161,6 +162,8 @@ const createTestServer = (
             process.env.AGENT_API_TOKEN?.trim() || null;
         mutableRuntimeConfig.reflect.serviceToken =
             process.env.REFLECT_SERVICE_TOKEN?.trim() || null;
+        mutableRuntimeConfig.discordAdapter.apiToken =
+            process.env.DISCORD_ADAPTER_API_TOKEN?.trim() || null;
         mutableRuntimeConfig.turnstile.secretKey =
             process.env.TURNSTILE_SECRET_KEY?.trim() || null;
         mutableRuntimeConfig.turnstile.siteKey =
@@ -341,6 +344,257 @@ test('ordinary Discord chat accepts a user ID in its surface context', async () 
         env.TRACE_API_TOKEN = previousTraceToken;
         env.TURNSTILE_SECRET_KEY = previousTurnstileSecret;
         env.TURNSTILE_SITE_KEY = previousTurnstileSite;
+    }
+});
+
+test('Discord text attachment reads require the dedicated adapter credential and an explicit invocation trigger', async () => {
+    const env = process.env as MutableEnv;
+    const previousTraceToken = env.TRACE_API_TOKEN;
+    const previousAgentToken = env.AGENT_API_TOKEN;
+    const previousDiscordAdapterToken = env.DISCORD_ADAPTER_API_TOKEN;
+    const previousReflectServiceToken = env.REFLECT_SERVICE_TOKEN;
+    const previousTurnstileSecret = env.TURNSTILE_SECRET_KEY;
+    const previousTurnstileSite = env.TURNSTILE_SITE_KEY;
+    const originalFetch = globalThis.fetch;
+    const attachmentUrl =
+        'https://cdn.discordapp.com/attachments/123/499/meeting-notes.txt';
+    const attachmentText = 'x'.repeat(13 * 1024 + 1);
+    assert.equal(Buffer.byteLength(attachmentText), 13 * 1024 + 1);
+    let attachmentFetchCalls = 0;
+    const generationRequests: GenerationRequest[] = [];
+
+    env.TRACE_API_TOKEN = 'trace-secret';
+    env.AGENT_API_TOKEN = 'agent-secret';
+    env.DISCORD_ADAPTER_API_TOKEN = 'discord-adapter-secret';
+    env.REFLECT_SERVICE_TOKEN = 'service-secret';
+    delete env.TURNSTILE_SECRET_KEY;
+    delete env.TURNSTILE_SITE_KEY;
+    globalThis.fetch = async (input, init) => {
+        const requestedUrl =
+            input instanceof URL
+                ? input
+                : new URL(typeof input === 'string' ? input : input.url);
+        if (requestedUrl.hostname === 'cdn.discordapp.com') {
+            attachmentFetchCalls += 1;
+            return new Response(attachmentText, {
+                headers: { 'content-type': 'text/plain; charset=utf-8' },
+            });
+        }
+        return originalFetch(input, init);
+    };
+
+    const server = await createTestServer({
+        onGenerationRequest: (request) => generationRequests.push(request),
+    });
+    const attachmentRequest = (
+        triggerKind: PostChatRequest['trigger']['kind']
+    ) =>
+        JSON.stringify(
+            createChatRequest({
+                surface: 'discord',
+                trigger: {
+                    kind: triggerKind,
+                    ...(triggerKind === 'invoked' && {
+                        addressing: {
+                            participants: [
+                                {
+                                    kind: 'persona' as const,
+                                    relation: 'explicit_mention' as const,
+                                    personaId: 'footnote',
+                                    displayName: 'Footnote',
+                                },
+                            ],
+                            resolution: 'complete' as const,
+                            assistantMentioned: true,
+                            replyToAssistant: false,
+                            otherParticipantMentioned: false,
+                            replyToOtherParticipant: false,
+                        },
+                    }),
+                },
+                attachments: [
+                    {
+                        kind: 'file',
+                        url: attachmentUrl,
+                        contentType: 'text/plain',
+                    },
+                ],
+            })
+        );
+    const publicBody = attachmentRequest('direct');
+
+    try {
+        const publicResponse = await originalFetch(`${server.url}/api/chat`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: publicBody,
+        });
+        assert.equal(publicResponse.status, 200);
+        assert.equal(attachmentFetchCalls, 0);
+        assert.equal(
+            generationRequests.some((request) =>
+                JSON.stringify(request.messages).includes(attachmentText)
+            ),
+            false
+        );
+
+        const traceTokenResponse = await originalFetch(
+            `${server.url}/api/chat`,
+            {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-Trace-Token': 'trace-secret',
+                },
+                body: attachmentRequest('submit'),
+            }
+        );
+        assert.equal(traceTokenResponse.status, 200);
+        assert.equal(attachmentFetchCalls, 0);
+
+        const agentTokenResponse = await originalFetch(
+            `${server.url}/api/chat`,
+            {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-Agent-Token': 'agent-secret',
+                },
+                body: attachmentRequest('invoked'),
+            }
+        );
+        assert.equal(agentTokenResponse.status, 200);
+        assert.equal(attachmentFetchCalls, 0);
+
+        const reflectServiceResponse = await originalFetch(
+            `${server.url}/api/chat`,
+            {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-Service-Token': 'service-secret',
+                },
+                body: attachmentRequest('submit'),
+            }
+        );
+        assert.equal(reflectServiceResponse.status, 200);
+        assert.equal(attachmentFetchCalls, 0);
+
+        const adapterResponse = await originalFetch(`${server.url}/api/chat`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-Discord-Adapter-Token': 'discord-adapter-secret',
+                'X-Trace-Token': 'trace-secret',
+            },
+            body: attachmentRequest('submit'),
+        });
+        assert.equal(adapterResponse.status, 200);
+        assert.equal(attachmentFetchCalls, 1);
+        assert.equal(
+            generationRequests.some((request) =>
+                JSON.stringify(request.messages).includes(attachmentText)
+            ),
+            true
+        );
+
+        for (const triggerKind of [
+            'direct',
+            'alias_candidate',
+            'catchup',
+        ] as const) {
+            const generationRequestStart = generationRequests.length;
+            const ambientResponse = await originalFetch(
+                `${server.url}/api/chat`,
+                {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-Trace-Token': 'trace-secret',
+                    },
+                    body: attachmentRequest(triggerKind),
+                }
+            );
+            assert.equal(ambientResponse.status, 200);
+            assert.equal(attachmentFetchCalls, 1);
+            assert.equal(
+                generationRequests
+                    .slice(generationRequestStart)
+                    .some((request) =>
+                        JSON.stringify(request.messages).includes(
+                            attachmentText
+                        )
+                    ),
+                false,
+                `${triggerKind} requests must not receive attachment text`
+            );
+        }
+
+        const invokedRequestStart = generationRequests.length;
+        const invokedResponse = await originalFetch(`${server.url}/api/chat`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-Discord-Adapter-Token': 'discord-adapter-secret',
+                'X-Trace-Token': 'trace-secret',
+            },
+            body: attachmentRequest('invoked'),
+        });
+        assert.equal(invokedResponse.status, 200);
+        assert.equal(attachmentFetchCalls, 2);
+        assert.equal(
+            generationRequests
+                .slice(invokedRequestStart)
+                .some((request) =>
+                    JSON.stringify(request.messages).includes(attachmentText)
+                ),
+            true
+        );
+
+        const trustedWebResponse = await originalFetch(
+            `${server.url}/api/chat`,
+            {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-Trace-Token': 'trace-secret',
+                },
+                body: JSON.stringify(
+                    createChatRequest({
+                        surface: 'web',
+                        trigger: { kind: 'submit' },
+                        attachments: [
+                            {
+                                kind: 'file',
+                                url: attachmentUrl,
+                                contentType: 'text/plain',
+                            },
+                        ],
+                    })
+                ),
+            }
+        );
+        assert.equal(trustedWebResponse.status, 200);
+        assert.equal(attachmentFetchCalls, 2);
+    } finally {
+        globalThis.fetch = originalFetch;
+        await server.close();
+        if (previousTraceToken === undefined) delete env.TRACE_API_TOKEN;
+        else env.TRACE_API_TOKEN = previousTraceToken;
+        if (previousAgentToken === undefined) delete env.AGENT_API_TOKEN;
+        else env.AGENT_API_TOKEN = previousAgentToken;
+        if (previousDiscordAdapterToken === undefined)
+            delete env.DISCORD_ADAPTER_API_TOKEN;
+        else env.DISCORD_ADAPTER_API_TOKEN = previousDiscordAdapterToken;
+        if (previousReflectServiceToken === undefined)
+            delete env.REFLECT_SERVICE_TOKEN;
+        else env.REFLECT_SERVICE_TOKEN = previousReflectServiceToken;
+        restoreTurnstileEnv(
+            env,
+            'TURNSTILE_SECRET_KEY',
+            previousTurnstileSecret
+        );
+        restoreTurnstileEnv(env, 'TURNSTILE_SITE_KEY', previousTurnstileSite);
     }
 });
 

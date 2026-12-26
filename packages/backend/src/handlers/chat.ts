@@ -452,10 +452,24 @@ const createChatHandler = ({
                 authContext
             );
 
-            // From here on, the request is fully normalized and can delegate to the shared workflow.
+            // Discord text reads require the backend-authenticated adapter
+            // token plus an adapter trigger proving explicit invocation.
+            // Request fields and other trusted service tokens do not grant it.
+            const discordAttachmentReadAuthorization =
+                parsedRequestResult.data.surface === 'discord' &&
+                authContext.serviceAuth.isTrustedService &&
+                authContext.serviceAuth.authSource ===
+                    'x-discord-adapter-token' &&
+                (parsedRequestResult.data.trigger.kind === 'submit' ||
+                    parsedRequestResult.data.trigger.kind === 'invoked')
+                    ? ('trusted-service' as const)
+                    : undefined;
             const chatResponse = await chatOrchestrator.runChat(chatRequest, {
                 advisoryUserMemories: memoryContext.memories,
                 signal: requestAbortController.signal,
+                ...(discordAttachmentReadAuthorization !== undefined && {
+                    discordAttachmentReadAuthorization,
+                }),
             });
             // A disconnected client suppresses delivery; work that could not stop keeps its observed outcome.
             requestAbortController.signal.throwIfAborted();

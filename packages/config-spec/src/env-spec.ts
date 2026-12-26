@@ -64,6 +64,24 @@ const defineWorkflowLimitOverrideEnv = <const TKey extends string>(
         usedBy: ['packages/backend/src/config.ts'],
     });
 
+const defineWorkflowIntegerEnv = <const TKey extends string>(
+    key: TKey,
+    description: string,
+    defaultValue: number
+) =>
+    defineEnv({
+        key,
+        owner: 'backend',
+        stage: 'runtime',
+        section: 'chat-workflow',
+        required: false,
+        secret: false,
+        kind: 'integer',
+        description,
+        defaultValue: literal(defaultValue),
+        usedBy: ['packages/backend/src/config.ts'],
+    });
+
 export const envEntries = [
     defineEnv({
         key: 'OPENAI_API_KEY',
@@ -2101,6 +2119,23 @@ export const envEntries = [
     }),
 
     defineEnv({
+        key: 'DISCORD_ADAPTER_API_TOKEN',
+        owner: 'shared',
+        stage: 'runtime',
+        section: 'discord-bot',
+        required: false,
+        secret: true,
+        kind: 'string',
+        description:
+            'Shared secret required by both backend and Discord bot to authenticate Discord adapter chat ingress.',
+        defaultValue: noDefault(),
+        usedBy: [
+            'packages/backend/src/config/sections/services.ts',
+            'packages/discord-bot/src/config/runtime.ts',
+        ],
+    }),
+
+    defineEnv({
         key: 'AGENT_API_TOKEN',
         owner: 'backend',
         stage: 'runtime',
@@ -2624,6 +2659,27 @@ export const envEntries = [
         defaultValue: literal(12000),
         usedBy: ['packages/backend/src/config.ts'],
     }),
+
+    defineWorkflowIntegerEnv(
+        'CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_MAX_FILES',
+        'Maximum number of Discord text attachments read per message (1 through 8).',
+        5
+    ),
+    defineWorkflowIntegerEnv(
+        'CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_MAX_FILE_BYTES',
+        'Maximum downloaded byte size per Discord text attachment (1 through 262144).',
+        65536
+    ),
+    defineWorkflowIntegerEnv(
+        'CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_MAX_TOTAL_BYTES',
+        'Maximum combined decoded Discord text attachment bytes included per message (1 through 524288).',
+        131072
+    ),
+    defineWorkflowIntegerEnv(
+        'CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_TIMEOUT_MS',
+        'Shared wall-clock deadline for Discord text attachment reads in milliseconds (1 through 30000).',
+        8000
+    ),
 
     defineEnv({
         key: 'CHAT_CONTEXT_PROJECT_DOCS_ENABLED',

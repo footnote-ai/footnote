@@ -107,7 +107,10 @@ import {
     runDeterministicEvaluator,
     type EvaluatorExecutionContext,
 } from './chatOrchestrator/evaluatorCoordination.js';
-import { assemblePlanGenerationInput } from './chatService/planGenerationInput.js';
+import {
+    assemblePlanGenerationInput,
+    toConversationSnapshotRequest,
+} from './chatService/planGenerationInput.js';
 import { classifyPlanContinuation } from './chatService/planContinuation.js';
 import {
     resolveChatParticipation,
@@ -884,6 +887,8 @@ export const createChatOrchestrator = ({
         context?: {
             advisoryUserMemories?: readonly string[];
             signal?: AbortSignal;
+            /** Backend-derived capability requiring trusted service auth and an explicit Discord invocation. */
+            discordAttachmentReadAuthorization?: 'trusted-service';
             realtimeContext?: RealtimeConversationSnapshot['context'];
             voiceAnswerTokenLimit?: number;
             persona?: ResolvedVoicePersona;
@@ -1329,6 +1334,11 @@ export const createChatOrchestrator = ({
                     internalImageDescriptionTaskService,
                 imageContextStore: conversationImageContextStore,
                 logger: chatOrchestratorLogger,
+                discordTextAttachmentLimits:
+                    runtimeConfig.chatWorkflow.contextIntegrations
+                        .discordTextAttachments,
+                discordAttachmentReadAuthorization:
+                    context?.discordAttachmentReadAuthorization,
             });
         const reverseImageSearchProviderMode =
             runtimeConfig.chatWorkflow.contextIntegrations.reverseImageSearch
@@ -1739,7 +1749,7 @@ export const createChatOrchestrator = ({
             ...normalizedConversation,
         ];
         const baseConversationSnapshot = JSON.stringify({
-            request: normalizedRequest,
+            request: toConversationSnapshotRequest(normalizedRequest),
             executionContract: {
                 policyId: resolvedExecutionContract.policyId,
                 policyVersion: resolvedExecutionContract.policyVersion,
@@ -1750,6 +1760,18 @@ export const createChatOrchestrator = ({
             messages: baseConversationMessages,
             conversationSnapshot: baseConversationSnapshot,
             contextEnvelope,
+            ...(normalizedRequest.surface === 'discord' &&
+                normalizedRequest.attachments !== undefined && {
+                    attachmentActivityMetadata:
+                        normalizedRequest.attachments.map(
+                            (attachment, index) => ({
+                                slot: index + 1,
+                                ...(attachment.contentType !== undefined && {
+                                    contentType: attachment.contentType,
+                                }),
+                            })
+                        ),
+                }),
             ...(context?.advisoryUserMemories !== undefined && {
                 advisoryUserMemories: context.advisoryUserMemories,
             }),

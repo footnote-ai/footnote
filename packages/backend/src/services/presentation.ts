@@ -143,6 +143,18 @@ const candidateSystemMessages = (input: {
     ];
 };
 
+export const buildPresentationCandidateSystemMessages = (input: {
+    persona: PresentationPersona;
+    caution?: PresentationCaution;
+    promptVariant?: PresentationPromptVariant;
+}): RuntimeMessage[] =>
+    candidateSystemMessages({
+        expressionGuidance: input.persona.expressionGuidance,
+        presentationGuidance: input.persona.presentationGuidance,
+        caution: input.caution,
+        promptVariant: input.promptVariant,
+    });
+
 const toPresentationSettingsMetadata = (
     resolution: PresentationSettingsResolution
 ): PresentationSettingsMetadata => ({ ...resolution });
@@ -158,9 +170,8 @@ const buildCandidateRequest = (
     return {
         ...candidateRequest,
         messages: [
-            ...candidateSystemMessages({
-                expressionGuidance: persona.expressionGuidance,
-                presentationGuidance: persona.presentationGuidance,
+            ...buildPresentationCandidateSystemMessages({
+                persona,
                 caution,
                 promptVariant: settings?.promptVariant,
             }),
@@ -305,6 +316,16 @@ export const runPresentationCandidate = async (input: {
         profile: input.config.profile,
         request: input.generationRequest,
     });
+    const workflowOutputCeiling = input.generationRequest.maxOutputTokens;
+    if (workflowOutputCeiling !== undefined) {
+        // The workflow request carries a reserved hard budget. Profile-level
+        // presentation settings may tighten it, but cannot raise it.
+        settingsResolution.forwarded.maxOutputTokens = Math.min(
+            settingsResolution.forwarded.maxOutputTokens ??
+                workflowOutputCeiling,
+            workflowOutputCeiling
+        );
+    }
     const presentationSettings =
         toPresentationSettingsMetadata(settingsResolution);
     for (const omission of settingsResolution.omitted) {

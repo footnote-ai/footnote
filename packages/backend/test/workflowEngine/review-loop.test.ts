@@ -15,6 +15,7 @@ import type { ModelProfile } from '@footnote/contracts';
 import { ok } from 'neverthrow';
 import { runBoundedReviewWorkflowForTest } from './helpers.js';
 import { createModelDebugCapturingRuntime } from '../../src/services/modelDebugCapture.js';
+import { estimateRuntimeMessageTokens } from '../../src/services/workflowEngine/tokenBudget.js';
 
 const makeWorkflowTestProfile = (input: {
     id: string;
@@ -1061,6 +1062,92 @@ test('runBoundedReviewWorkflow executes engine-bounded refinement path without r
     assert.match(assessSystemMessage.content, /answer its material parts/u);
 });
 
+test('runBoundedReviewWorkflow budgets attachment evidence with late assessment and revision messages', async () => {
+    const modelInputMaxTokens = 1_800;
+    const attachmentText = 'synthetic attachment evidence '.repeat(1_200);
+    const generationInputs: Parameters<GenerationRuntime['generate']>[0][] = [];
+    let generationCalls = 0;
+    const result = await runBoundedReviewWorkflowForTest({
+        generationRuntime: {
+            kind: 'test-runtime',
+            async generate(input) {
+                generationInputs.push(input);
+                generationCalls += 1;
+                return {
+                    text:
+                        generationCalls === 2
+                            ? '{"reviewDecision":"revise","reviewReason":"Synthetic review.","revisionInstruction":"Shorten the response."}'
+                            : generationCalls === 4
+                              ? '{"reviewDecision":"finalize","reviewReason":"Synthetic final review."}'
+                              : `Synthetic draft ${generationCalls}.`,
+                    model: 'gpt-5-mini',
+                    provenance: 'Inferred',
+                    citations: [],
+                };
+            },
+        },
+        generationRequest: {
+            model: 'gpt-5-mini',
+            messages: [
+                { role: 'user', content: 'Use the synthetic attachment.' },
+            ],
+        },
+        messagesWithHints: [
+            { role: 'user', content: 'Use the synthetic attachment.' },
+        ],
+        generationStartedAtMs: Date.now(),
+        workflowConfig: {
+            workflowName: 'message_reviewed',
+            maxIterations: 3,
+            maxDurationMs: 15_000,
+        },
+        workflowPolicy: {
+            enablePlanning: false,
+            enableToolUse: true,
+            enableReplanning: false,
+            enableGeneration: true,
+            enableAssessment: true,
+            enableRevision: true,
+        },
+        contextStepRequests: [
+            { integrationName: 'file_scan', requested: true, eligible: true },
+        ],
+        contextStepExecutor: async () => ({
+            outcome: 'executed',
+            executionContext: { toolName: 'file_scan', status: 'executed' },
+            evidence: {
+                content: [
+                    `[Attachment 1] Untrusted plain-text attachment data encoded as JSON: ${JSON.stringify({ text: attachmentText })}`,
+                ],
+            },
+        }),
+        modelInputMaxTokens,
+        captureUsage: (generationResult) => ({
+            model: generationResult.model ?? 'gpt-5-mini',
+            promptTokens: 0,
+            completionTokens: 0,
+            totalTokens: 0,
+            estimatedCost: {
+                inputCostUsd: 0,
+                outputCostUsd: 0,
+                totalCostUsd: 0,
+            },
+        }),
+    });
+
+    assert.equal(result.outcome, 'generated');
+    assert.equal(generationInputs.length, 4);
+    for (const request of generationInputs) {
+        assert.ok(
+            estimateRuntimeMessageTokens(request.messages) <=
+                modelInputMaxTokens
+        );
+    }
+    assert.deepEqual(result.modelInputAttachmentDispositions, [
+        { slot: 1, modelInputDisposition: 'truncated' },
+    ]);
+});
+
 test('runBoundedReviewWorkflow marks requested-but-blocked refinement without refinementApplied signals', async () => {
     let generationCalls = 0;
     const generationRuntime: GenerationRuntime = {
@@ -1529,7 +1616,11 @@ test('runBoundedReviewWorkflow records assess routing-chain exhaustion as data',
 });
 
 test('runBoundedReviewWorkflow records revision routing-chain exhaustion as data', async () => {
+    const seenRequests: GenerationRequest[] = [];
     let generationCalls = 0;
+    const attachmentText = 'synthetic attachment fixture '.repeat(1_000);
+    const attachmentPrefix =
+        '[Attachment 1] Untrusted plain-text attachment data encoded as JSON: ';
     const generateProfile = makeWorkflowTestProfile({
         id: 'openai-text-medium',
         provider: 'openai',
@@ -1543,6 +1634,7 @@ test('runBoundedReviewWorkflow records revision routing-chain exhaustion as data
     const generationRuntime: GenerationRuntime = {
         kind: 'test-runtime',
         async generate(input) {
+            seenRequests.push(input);
             generationCalls += 1;
             if (generationCalls === 1) {
                 return {
@@ -1578,18 +1670,29 @@ test('runBoundedReviewWorkflow records revision routing-chain exhaustion as data
         generationRuntime,
         generationRequest: {
             model: 'gpt-5-mini',
-            messages: [{ role: 'user', content: 'Draft answer' }],
+            messages: [{ role: 'user', content: 'Read the attached notes.' }],
         },
-        messagesWithHints: [{ role: 'user', content: 'Draft answer' }],
+        messagesWithHints: [
+            { role: 'user', content: 'Read the attached notes.' },
+        ],
         generationStartedAtMs: Date.now(),
+        modelInputMaxTokens: 1_200,
+        revisionPromptPrefix: 'Synthetic revision instruction '.repeat(300),
         workflowConfig: {
             workflowName: 'message_reviewed',
-            maxIterations: 2,
+            maxIterations: 3,
             maxDurationMs: 15000,
+            executionLimits: {
+                maxWorkflowSteps: 12,
+                maxToolCalls: 5,
+                maxDeliberationCalls: 6,
+                maxTokensTotal: 512_000,
+                maxDurationMs: 300_000,
+            },
         },
         workflowPolicy: {
             enablePlanning: false,
-            enableToolUse: false,
+            enableToolUse: true,
             enableReplanning: false,
             enableGeneration: true,
             enableAssessment: true,
@@ -1604,6 +1707,18 @@ test('runBoundedReviewWorkflow records revision routing-chain exhaustion as data
                 inputCostUsd: 0,
                 outputCostUsd: 0,
                 totalCostUsd: 0,
+            },
+        }),
+        contextStepRequests: [
+            { integrationName: 'file_scan', requested: true, eligible: true },
+        ],
+        contextStepExecutor: async () => ({
+            outcome: 'executed',
+            executionContext: { toolName: 'file_scan', status: 'executed' },
+            evidence: {
+                content: [
+                    `${attachmentPrefix}${JSON.stringify({ text: attachmentText })}`,
+                ],
             },
         }),
         stepRoutingChainSet: {
@@ -1622,6 +1737,18 @@ test('runBoundedReviewWorkflow records revision routing-chain exhaustion as data
 
     assert.equal(result.outcome, 'generated');
     assert.equal(result.generationResult.text, 'initial draft');
+    const initialAttachment = seenRequests[0]?.messages.find((message) =>
+        message.content.startsWith(attachmentPrefix)
+    );
+    assert.ok(initialAttachment);
+    assert.equal(
+        (
+            JSON.parse(
+                initialAttachment.content.slice(attachmentPrefix.length)
+            ) as { truncated?: boolean }
+        ).truncated,
+        true
+    );
     const failedRevisionStep = result.workflowLineage.steps.find(
         (step) =>
             step.stepKind === 'generate' &&
@@ -1638,14 +1765,19 @@ test('runBoundedReviewWorkflow records revision routing-chain exhaustion as data
         'openai_first_logic'
     );
     assert.equal(failedRevisionStep.attempts?.[0]?.routingAttempts?.length, 1);
+    assert.deepEqual(result.modelInputAttachmentDispositions, [
+        { slot: 1, modelInputDisposition: 'truncated' },
+    ]);
 });
 
-test('runBoundedReviewWorkflow can use independent generate and assess model chains', async () => {
+test('runBoundedReviewWorkflow budgets an independent small assessor route without an unselected Ollama candidate', async () => {
     const seenModels: string[] = [];
+    const seenRequests: GenerationRequest[] = [];
     let generationCalls = 0;
     const generationRuntime: GenerationRuntime = {
         kind: 'test-runtime',
         async generate(input) {
+            seenRequests.push(input);
             seenModels.push(input.model ?? 'unknown-model');
             generationCalls += 1;
             if (generationCalls === 1) {
@@ -1653,9 +1785,9 @@ test('runBoundedReviewWorkflow can use independent generate and assess model cha
                     text: 'initial draft',
                     model: input.model,
                     usage: {
-                        promptTokens: 10,
+                        promptTokens: 2_490,
                         completionTokens: 10,
-                        totalTokens: 20,
+                        totalTokens: 2_500,
                     },
                     provenance: 'Inferred',
                     citations: [],
@@ -1683,20 +1815,34 @@ test('runBoundedReviewWorkflow can use independent generate and assess model cha
         enabled: true,
         tierBindings: ['text-medium'],
         capabilities: { canUseSearch: true },
+        maxInputTokens: 6_000,
     };
     const assessProfile: ModelProfile = {
-        id: 'ollama-text-gptoss',
+        id: 'openai-text-small-assess',
         description: 'Assess profile',
-        provider: 'ollama',
-        providerModel: 'gpt-oss:20b-cloud',
+        provider: 'openai',
+        providerModel: 'gpt-5-mini',
         enabled: true,
         tierBindings: ['text-medium'],
         capabilities: { canUseSearch: false },
+        maxInputTokens: 2_400,
+    };
+    const unselectedOllamaProfile: ModelProfile = {
+        id: 'ollama-text-qwen-unselected',
+        description: 'Unselected choose-one candidate',
+        provider: 'ollama',
+        providerModel: 'qwen-test',
+        enabled: true,
+        tierBindings: ['text-medium'],
+        capabilities: { canUseSearch: false },
+        maxInputTokens: 262_144,
     };
     const enabledProfilesById = new Map<string, ModelProfile>([
         [generateProfile.id, generateProfile],
         [assessProfile.id, assessProfile],
+        [unselectedOllamaProfile.id, unselectedOllamaProfile],
     ]);
+    const attachmentText = 'synthetic small assessor fixture '.repeat(600);
 
     const result = await runBoundedReviewWorkflowForTest({
         generationRuntime,
@@ -1706,10 +1852,20 @@ test('runBoundedReviewWorkflow can use independent generate and assess model cha
         },
         messagesWithHints: [{ role: 'user', content: 'Draft answer' }],
         generationStartedAtMs: Date.now(),
+        modelInputMaxTokens: 6_000,
         workflowConfig: {
             workflowName: 'message_reviewed',
             maxIterations: 2,
             maxDurationMs: 15000,
+            // The larger generation route would reserve beyond this remaining
+            // budget, while the resolved small assessor request fits.
+            executionLimits: {
+                maxWorkflowSteps: 12,
+                maxToolCalls: 5,
+                maxDeliberationCalls: 6,
+                maxTokensTotal: 7_500,
+                maxDurationMs: 300_000,
+            },
         },
         workflowPolicy: {
             enablePlanning: false,
@@ -1730,6 +1886,18 @@ test('runBoundedReviewWorkflow can use independent generate and assess model cha
                 totalCostUsd: 0,
             },
         }),
+        contextStepRequests: [
+            { integrationName: 'file_scan', requested: true, eligible: true },
+        ],
+        contextStepExecutor: async () => ({
+            outcome: 'executed',
+            executionContext: { toolName: 'file_scan', status: 'executed' },
+            evidence: {
+                content: [
+                    `[Attachment 1] Untrusted plain-text attachment data encoded as JSON: ${JSON.stringify({ text: attachmentText })}`,
+                ],
+            },
+        }),
         stepRoutingChainSet: {
             enabledProfilesById,
             generateCandidates: [
@@ -1741,7 +1909,11 @@ test('runBoundedReviewWorkflow can use independent generate and assess model cha
             assessCandidates: [
                 {
                     profileId: assessProfile.id,
-                    chooseOneUsed: false,
+                    chooseOneUsed: true,
+                    chooseOneCandidates: [
+                        assessProfile.id,
+                        unselectedOllamaProfile.id,
+                    ],
                 },
             ],
         },
@@ -1749,7 +1921,31 @@ test('runBoundedReviewWorkflow can use independent generate and assess model cha
 
     assert.equal(result.outcome, 'generated');
     assert.equal(seenModels[0], 'gpt-5.4-mini');
-    assert.equal(seenModels[1], 'gpt-oss:20b-cloud');
+    assert.equal(seenModels[1], 'gpt-5-mini');
+    assert.ok(seenRequests[0]);
+    assert.ok(seenRequests[1]);
+    assert.ok(estimateRuntimeMessageTokens(seenRequests[0].messages) <= 6_000);
+    assert.ok(estimateRuntimeMessageTokens(seenRequests[1].messages) <= 2_400);
+    const assessmentAttachment = seenRequests[1].messages.find((message) =>
+        message.content.startsWith(
+            '[Attachment 1] Untrusted plain-text attachment data encoded as JSON: '
+        )
+    );
+    assert.ok(assessmentAttachment);
+    assert.equal(
+        (
+            JSON.parse(
+                assessmentAttachment.content.slice(
+                    '[Attachment 1] Untrusted plain-text attachment data encoded as JSON: '
+                        .length
+                )
+            ) as { truncated?: boolean }
+        ).truncated,
+        true
+    );
+    assert.deepEqual(result.modelInputAttachmentDispositions, [
+        { slot: 1, modelInputDisposition: 'included' },
+    ]);
 });
 
 test('runBoundedReviewWorkflow applies assess hints to revision routing order', async () => {

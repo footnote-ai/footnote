@@ -15,6 +15,7 @@ import { createDiscordApiClient, isDiscordApiClientError } from './index.js';
 export const botApi = createDiscordApiClient({
     baseUrl: runtimeConfig.backendBaseUrl,
     traceApiToken: runtimeConfig.traceApiToken,
+    discordAdapterToken: runtimeConfig.discordAdapterApiToken,
     defaultTimeoutMs: runtimeConfig.api.backendRequestTimeoutMs,
 });
 

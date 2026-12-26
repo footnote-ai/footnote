@@ -75,6 +75,16 @@ does not manufacture a prepared Trace identity.
 The footnote is a focused view of response metadata, not a replacement for the
 full response or trace.
 
+Response metadata can include content-free per-slot attachment activity for
+Discord file scans. Entries report processing outcome and normalized media type
+when known. Successful text reads include byte length measured from downloaded
+bytes; other outcomes omit byte length. Text entries show whether extracted
+text was included, truncated or omitted from assembled model input. This records
+request assembly and does not establish what a model read or relied on. The
+metadata does not include filenames, source URLs, attachment contents or
+per-file cost. Existing workflow details remain
+the source for step-level token and cost totals.
+
 Malformed TRACE scores and malformed control records are rejected by the shared
 `ResponseMetadataSchema` before they reach `projectResponseFootnote` (for
 example, scores outside `1..5` and empty control arrays). The projection keeps

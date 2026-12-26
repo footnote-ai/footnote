@@ -47,5 +47,10 @@ They submit the same `PostChatRequest` and receive the same complete action resp
 as web or Discord. The token identifies the caller; `surface: web` or
 `surface: discord` identifies the behavior being tested.
 
+The Discord adapter sends `X-Discord-Adapter-Token`, backed by the dedicated
+`DISCORD_ADAPTER_API_TOKEN` secret. Configure the same secret in the backend and
+bot environments. Matching the token establishes adapter ingress; request body
+surface and trigger values alone do not authorize Discord attachment reads.
+
 This endpoint is served at `POST /api/chat` and is now the canonical backend decision point
 for chat behavior across packages.

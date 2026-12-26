@@ -86,6 +86,66 @@ test('workflow allowance overrides use canonical YAML paths', () => {
     }
 });
 
+test('Discord adapter token is a shared secret used by backend and bot', () => {
+    const tokenSpec = envSpecByKey.DISCORD_ADAPTER_API_TOKEN;
+
+    assert.equal(tokenSpec?.secret, true);
+    assert.equal(tokenSpec?.owner, 'shared');
+    assert.deepEqual(tokenSpec?.usedBy, [
+        'packages/backend/src/config/sections/services.ts',
+        'packages/discord-bot/src/config/runtime.ts',
+    ]);
+});
+
+test('Discord text attachment limits are bounded runtime settings in footnote.yaml', () => {
+    const limits = [
+        [
+            'CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_MAX_FILES',
+            5,
+            ['chat-workflow', 'chat-context-discord-text-attachment-max-files'],
+        ],
+        [
+            'CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_MAX_FILE_BYTES',
+            65536,
+            [
+                'chat-workflow',
+                'chat-context-discord-text-attachment-max-file-bytes',
+            ],
+        ],
+        [
+            'CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_MAX_TOTAL_BYTES',
+            131072,
+            [
+                'chat-workflow',
+                'chat-context-discord-text-attachment-max-total-bytes',
+            ],
+        ],
+        [
+            'CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_TIMEOUT_MS',
+            8000,
+            [
+                'chat-workflow',
+                'chat-context-discord-text-attachment-timeout-ms',
+            ],
+        ],
+    ] as const;
+
+    for (const [envKey, defaultValue, path] of limits) {
+        assert.equal(envDefaultValues[envKey], defaultValue);
+        assert.equal(envSpecByKey[envKey]?.kind, 'integer');
+        assert.equal(envConfigSourceByKey[envKey], 'settings_yaml');
+        assert.deepEqual(
+            settingsSpecEntries.find((entry) => entry.envKey === envKey)?.path,
+            path
+        );
+    }
+    assert.match(
+        envSpecByKey.CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_MAX_FILES
+            ?.description ?? '',
+        /1 through 8/u
+    );
+});
+
 test('voice default mode is editable in setup YAML and defaults to Standard', () => {
     assert.equal(envDefaultValues.VOICE_DEFAULT_MODE, 'standard');
     assert.equal(envConfigSourceByKey.VOICE_DEFAULT_MODE, 'settings_yaml');

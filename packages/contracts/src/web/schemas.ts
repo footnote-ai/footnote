@@ -291,7 +291,11 @@ const ChatConversationMessageSchema = z
         createdAt: z.string().min(1).optional(),
     })
     .strict();
-const ChatAttachmentSchema = z
+/**
+ * @api.operationId: postChat
+ * @api.path: POST /api/chat
+ */
+export const ChatAttachmentSchema = z
     .object({
         kind: z.enum(['image', 'file']),
         url: z.string().url(),
@@ -2239,6 +2243,49 @@ export const ProjectContextMetadataSchema: z.ZodType<ProjectContextMetadata> = z
     })
     .strict();
 
+/** @api.operationId: postChat @api.path: POST /api/chat */
+/** @api.operationId: getTrace @api.path: GET /api/traces/{responseId} */
+export const AttachmentActivitySchema = z
+    .object({
+        slot: z.number().int().min(1).max(8),
+        mediaType: z
+            .string()
+            .min(3)
+            .max(127)
+            .regex(/^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/)
+            .optional(),
+        byteLength: z.number().int().safe().min(0).max(262144).optional(),
+        outcome: z.enum([
+            'text_read',
+            'image_described',
+            'not_read',
+            'processing_failed',
+            'not_processed',
+        ]),
+        reason: z
+            .enum([
+                'unsupported_format',
+                'invalid_format',
+                'invalid_encoding',
+                'per_file_limit',
+                'combined_limit',
+                'timeout',
+                'download_failed',
+                'workflow_suppressed',
+            ])
+            .optional(),
+        modelInputDisposition: z
+            .enum([
+                'included',
+                'truncated',
+                'omitted',
+                'not_applicable',
+                'unknown',
+            ])
+            .optional(),
+    })
+    .strict();
+
 const responseMetadataShape = {
     responseId: z.string().min(1),
     provenance: ProvenanceSchema,
@@ -2251,6 +2298,7 @@ const responseMetadataShape = {
     staleAfter: z.string(),
     totalDurationMs: z.number().int().nonnegative().optional(),
     citations: z.array(CitationSchema),
+    attachmentActivity: z.array(AttachmentActivitySchema).optional(),
     provenanceAssessment: ProvenanceAssessmentSchema.optional(),
     execution: z.array(ExecutionEventSchema).optional(),
     workflow: WorkflowRecordSchema.optional(),

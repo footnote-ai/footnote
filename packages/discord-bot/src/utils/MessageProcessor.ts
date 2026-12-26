@@ -93,6 +93,49 @@ type ChatImageAction = {
  */
 type SafetyResponseBehavior = 'block' | 'safe_response' | 'redirect' | 'review';
 
+const SUPPORTED_TEXT_ATTACHMENT_EXTENSIONS = new Set([
+    'txt',
+    'md',
+    'markdown',
+    'csv',
+    'tsv',
+    'json',
+    'jsonl',
+    'ndjson',
+    'yaml',
+    'yml',
+    'toml',
+    'ini',
+    'conf',
+    'log',
+    'xml',
+]);
+const SUPPORTED_TEXT_ATTACHMENT_CONTENT_TYPES = new Set([
+    'text/plain',
+    'text/markdown',
+    'text/csv',
+    'text/tab-separated-values',
+    'text/yaml',
+    'application/yaml',
+    'application/x-yaml',
+    'application/json',
+    'application/x-ndjson',
+    'application/xml',
+    'text/xml',
+]);
+const IMAGE_ATTACHMENT_EXTENSIONS = new Set([
+    'avif',
+    'bmp',
+    'gif',
+    'heic',
+    'jpeg',
+    'jpg',
+    'png',
+    'tif',
+    'tiff',
+    'webp',
+]);
+
 /**
  * Decision result from pre-send safety evaluation.
  *
@@ -532,16 +575,135 @@ export class MessageProcessor {
                 }
                 return;
             }
-            await this.executeChatAction(
+            const attachmentNoticeAllowed = await this.executeChatAction(
                 message,
                 responseHandler,
                 chatResponse,
                 directReply,
                 chatContext.recoveredImageContext
             );
+            if (attachmentNoticeAllowed) {
+                const attachmentNotice = this.getDiscordAttachmentNotice(
+                    message,
+                    chatResponse
+                );
+                if (attachmentNotice) {
+                    try {
+                        await responseHandler.sendMessage(
+                            attachmentNotice,
+                            [],
+                            directReply
+                        );
+                    } catch (error) {
+                        logger.warn(
+                            `Failed to send Discord attachment status for message ${message.id}.`,
+                            {
+                                error:
+                                    error instanceof Error
+                                        ? error.message
+                                        : String(error),
+                            }
+                        );
+                    }
+                }
+            }
         } finally {
             responseHandler.stopTyping();
         }
+    }
+
+    /**
+     * Builds a deterministic notice from backend-owned attachment statuses.
+     * Only file-scan slots in the triggering message are surfaced here.
+     */
+    private getDiscordAttachmentNotice(
+        message: Message,
+        chatResponse: DiscordChatApiResponse
+    ): string | null {
+        const metadataValue = (chatResponse as { metadata?: unknown }).metadata;
+        const messageAttachments = Array.from(message.attachments.values());
+        const unreadAttachments =
+            hasResponseMetadata(metadataValue) &&
+            Array.isArray(metadataValue.citations)
+                ? metadataValue.citations.filter((citation) => {
+                      const titleMatch =
+                          /^Discord attachment (\d+) \(not read\)$/u.exec(
+                              citation.title
+                          );
+                      const slot = Number(titleMatch?.[1]);
+                      return (
+                          Number.isSafeInteger(slot) &&
+                          slot >= 1 &&
+                          slot <= messageAttachments.length &&
+                          citation.url ===
+                              `urn:footnote:attachment:discord:${slot}` &&
+                          citation.snippet?.startsWith('Could not read:')
+                      );
+                  })
+                : [];
+        const unreadSlots = new Set(
+            unreadAttachments.map((citation) =>
+                Number(
+                    /^Discord attachment (\d+) \(not read\)$/u.exec(
+                        citation.title
+                    )?.[1]
+                )
+            )
+        );
+        const notices = unreadAttachments.map((citation) => {
+            const reason = citation.snippet
+                ?.slice('Could not read:'.length)
+                .trim();
+            return `${citation.title.replace(' (not read)', '')} could not be read: ${reason ?? 'the file scan failed.'}`;
+        });
+
+        // Keep unsupported-format notices deterministic without backend metadata.
+        messageAttachments.forEach((attachment, index) => {
+            const nameParts = attachment.name?.trim().toLowerCase().split('.');
+            const extension =
+                nameParts !== undefined && nameParts.length > 1
+                    ? nameParts.at(-1)
+                    : undefined;
+            const contentType =
+                attachment.contentType
+                    ?.split(';', 1)[0]
+                    ?.trim()
+                    .toLowerCase() ?? '';
+            const isVideo =
+                contentType.startsWith('video/') ||
+                [
+                    'avi',
+                    'm4v',
+                    'mkv',
+                    'mov',
+                    'mp4',
+                    'mpeg',
+                    'mpg',
+                    'webm',
+                    'wmv',
+                ].includes(extension ?? '');
+            if (unreadSlots.has(index + 1)) return;
+            if (isVideo) {
+                notices.push(
+                    `Discord attachment ${index + 1} could not be read: Video attachments are unsupported.`
+                );
+                return;
+            }
+            const isImage =
+                contentType.startsWith('image/') ||
+                IMAGE_ATTACHMENT_EXTENSIONS.has(extension ?? '');
+            const isSupportedText =
+                SUPPORTED_TEXT_ATTACHMENT_EXTENSIONS.has(extension ?? '') ||
+                SUPPORTED_TEXT_ATTACHMENT_CONTENT_TYPES.has(contentType);
+            if (!isImage && !isSupportedText && (extension || contentType)) {
+                notices.push(
+                    `Discord attachment ${index + 1} could not be read: This attachment format is unsupported for text reading.`
+                );
+            }
+        });
+        if (notices.length === 0) return null;
+
+        return `Attachment note: ${notices.join(' ')} Readable text formats are UTF-8 .txt, .md/.markdown, .csv/.tsv, .json/.jsonl/.ndjson, .yaml/.yml, .toml, .ini/.conf, .log, and .xml.`;
     }
 
     /**
@@ -838,7 +1000,7 @@ export class MessageProcessor {
         chatResponse: DiscordChatApiResponse,
         directReply: boolean,
         recoveredImageContext: RecoveredImageContext | null
-    ): Promise<void> {
+    ): Promise<boolean> {
         const preSendSafetyOutcome =
             this.resolvePreSendSafetyOutcome(chatResponse);
         if (preSendSafetyOutcome.kind === 'allow') {
@@ -903,7 +1065,7 @@ export class MessageProcessor {
                 [],
                 directReply
             );
-            return;
+            return false;
         }
 
         switch (chatResponse.action) {
@@ -911,13 +1073,13 @@ export class MessageProcessor {
                 logger.debug(
                     `Backend chat chose ignore for message ${message.id}.`
                 );
-                return;
+                return false;
             case 'react':
                 if (!isChatReactAction(chatResponse)) {
                     logger.warn(
                         'Backend chat returned a malformed react action; ignoring.'
                     );
-                    return;
+                    return false;
                 }
                 try {
                     await responseHandler.addReaction(chatResponse.reaction);
@@ -928,6 +1090,7 @@ export class MessageProcessor {
                             contentLength: message.content.length,
                         }
                     );
+                    return true;
                 } catch (error) {
                     logger.warn(
                         `Backend chat reaction failed for message ${message.id}.`,
@@ -939,14 +1102,14 @@ export class MessageProcessor {
                                     : String(error),
                         }
                     );
+                    return false;
                 }
-                return;
             case 'image':
                 if (!isChatImageAction(chatResponse)) {
                     logger.warn(
                         'Backend chat returned a malformed image action; ignoring.'
                     );
-                    return;
+                    return false;
                 }
                 await this.executeChatImageAction(
                     message,
@@ -955,13 +1118,13 @@ export class MessageProcessor {
                     directReply,
                     recoveredImageContext
                 );
-                return;
+                return true;
             case 'message':
                 if (!isChatMessageAction(chatResponse)) {
                     logger.warn(
                         'Backend chat returned a malformed message action; ignoring.'
                     );
-                    return;
+                    return false;
                 }
                 await this.executeChatMessageAction(
                     message,
@@ -969,12 +1132,12 @@ export class MessageProcessor {
                     chatResponse,
                     directReply
                 );
-                return;
+                return true;
             default:
                 logger.warn(
                     `Backend chat returned unsupported action "${chatResponse.action}". Ignoring until the bot adds explicit support.`
                 );
-                return;
+                return false;
         }
     }
 

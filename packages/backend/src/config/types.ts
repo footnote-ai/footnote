@@ -128,6 +128,9 @@ export type RuntimeConfig = {
         serviceToken: string | null;
         maxBodyBytes: number;
     };
+    discordAdapter: {
+        apiToken: string | null;
+    };
     agent: {
         apiToken: string | null;
     };
@@ -245,6 +248,13 @@ export type RuntimeConfig = {
                 serpApiKey: string | null;
                 /** Timeout budget for reverse-image provider requests. */
                 providerTimeoutMs: number;
+            };
+            /** Bounded resource settings for Discord plain-text attachment reads. */
+            discordTextAttachments: {
+                maxFiles: number;
+                maxFileBytes: number;
+                maxTotalBytes: number;
+                timeoutMs: number;
             };
         };
     };

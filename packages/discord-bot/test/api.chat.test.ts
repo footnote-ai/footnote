@@ -15,6 +15,7 @@ import type {
     ApiRequester,
 } from '../src/api/client.js';
 import { createChatApi } from '../src/api/chat.js';
+import { createDiscordApiClient } from '../src/api/index.js';
 
 const createChatRequest = (
     overrides: Partial<PostChatRequest> = {}
@@ -84,6 +85,35 @@ test('chatViaApi posts to /api/chat with X-Trace-Token and returns parsed data',
         (response as { message?: string }).message,
         'backend response'
     );
+});
+
+test('chatViaApi sends adapter provenance separately from the trace token', async () => {
+    let capturedHeaders: Record<string, string> | undefined;
+    const api = createDiscordApiClient({
+        baseUrl: 'http://backend.test',
+        traceApiToken: 'trace-secret',
+        discordAdapterToken: 'discord-adapter-secret',
+        fetchImpl: async (_input, init) => {
+            capturedHeaders = Object.fromEntries(
+                new Headers(init?.headers).entries()
+            );
+            return new Response(
+                JSON.stringify({ action: 'ignore', metadata: null }),
+                {
+                    status: 200,
+                    headers: { 'content-type': 'application/json' },
+                }
+            );
+        },
+    });
+
+    await api.chatViaApi(createChatRequest());
+
+    assert.equal(
+        capturedHeaders?.['x-discord-adapter-token'],
+        'discord-adapter-secret'
+    );
+    assert.equal(capturedHeaders?.['x-trace-token'], 'trace-secret');
 });
 
 test('chatViaApi throws backend request errors so callers can handle them', async () => {
