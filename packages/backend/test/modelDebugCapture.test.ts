@@ -196,7 +196,7 @@ test('opted-in model debug capture excludes Discord attachment text and related 
     );
     assert.match(
         records[0]?.inputText ?? '',
-        /contents redacted from debug capture/u
+        /input omitted from debug capture/u
     );
     assert.match(
         records[0]?.outputText ?? '',
@@ -204,7 +204,7 @@ test('opted-in model debug capture excludes Discord attachment text and related 
     );
 });
 
-test('attachment-derived follow-up and recovery calls keep debug inputs and outputs suppressed', async () => {
+test('marked attachment requests and follow-up calls keep debug inputs and outputs suppressed', async () => {
     const previous = process.env.FOOTNOTE_DEBUG_CAPTURE_MODEL_IO;
     const attachmentText = 'synthetic quoted attachment evidence';
     const records: import('../src/services/modelDebugCapture.js').ModelDebugCaptureRecord[] =
@@ -243,6 +243,10 @@ test('attachment-derived follow-up and recovery calls keep debug inputs and outp
                                     content: `[Attachment 1] Untrusted plain-text attachment data encoded as JSON: ${JSON.stringify(
                                         { text: attachmentText }
                                     )}`,
+                                },
+                                {
+                                    role: 'assistant',
+                                    content: `Draft answer already quotes ${attachmentText}`,
                                 },
                             ],
                         })
@@ -303,6 +307,10 @@ test('attachment-derived follow-up and recovery calls keep debug inputs and outp
                 !record.inputText.includes(attachmentText) &&
                 !record.outputText?.includes(attachmentText)
         )
+    );
+    assert.match(
+        records[0]?.inputText ?? '',
+        /input omitted from debug capture/u
     );
     assert.match(
         records[1]?.inputText ?? '',

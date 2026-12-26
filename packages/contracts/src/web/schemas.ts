@@ -300,13 +300,6 @@ export const ChatAttachmentSchema = z
         kind: z.enum(['image', 'file']),
         url: z.string().url(),
         contentType: z.string().min(1).optional(),
-        size: z
-            .number()
-            .int()
-            .safe()
-            .min(0)
-            .max(Number.MAX_SAFE_INTEGER)
-            .optional(),
     })
     .strict();
 const ChatCapabilitiesSchema = z
@@ -2254,20 +2247,14 @@ export const ProjectContextMetadataSchema: z.ZodType<ProjectContextMetadata> = z
 /** @api.operationId: getTrace @api.path: GET /api/traces/{responseId} */
 export const AttachmentActivitySchema = z
     .object({
-        slot: z.number().int().min(1).max(10),
+        slot: z.number().int().min(1).max(8),
         mediaType: z
             .string()
             .min(3)
             .max(127)
             .regex(/^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/)
             .optional(),
-        byteLength: z
-            .number()
-            .int()
-            .safe()
-            .min(0)
-            .max(Number.MAX_SAFE_INTEGER)
-            .optional(),
+        byteLength: z.number().int().safe().min(0).max(262144).optional(),
         outcome: z.enum([
             'text_read',
             'image_described',
@@ -2479,7 +2466,7 @@ export const PostChatRequestSchema = z
             .strict(),
         latestUserInput: z.string().min(0).max(3072),
         conversation: z.array(ChatConversationMessageSchema).min(1).max(64),
-        attachments: z.array(ChatAttachmentSchema).max(10).optional(),
+        attachments: z.array(ChatAttachmentSchema).max(8).optional(),
         capabilities: ChatCapabilitiesSchema.optional(),
         sessionId: z.string().min(1).max(128).optional(),
         surfaceContext: z

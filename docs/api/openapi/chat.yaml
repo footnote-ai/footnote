@@ -301,7 +301,7 @@ components:
                         $ref: '#/components/schemas/ChatConversationMessage'
                 attachments:
                     type: array
-                    maxItems: 10
+                    maxItems: 8
                     items:
                         $ref: '#/components/schemas/ChatAttachment'
                 capabilities:
@@ -548,13 +548,6 @@ components:
                 contentType:
                     type: string
                     minLength: 1
-                size:
-                    type: integer
-                    minimum: 0
-                    maximum: 9007199254740991
-                    description: >-
-                        Safe reported attachment size in bytes when available. Request metadata only; omitted when
-                        unavailable.
             required:
                 - kind
                 - url

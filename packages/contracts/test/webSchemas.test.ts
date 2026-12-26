@@ -524,39 +524,26 @@ test('PostChatRequestSchema enforces strict request payload rules', () => {
     );
 });
 
-test('ChatAttachment accepts an optional safe nonnegative reported size', () => {
+test('ChatAttachment rejects caller-reported size metadata', () => {
     const attachment = {
         kind: 'file',
         url: 'https://example.invalid/attachment',
+        contentType: 'text/plain',
     };
 
     assert.equal(ChatAttachmentSchema.safeParse(attachment).success, true);
     assert.equal(
         ChatAttachmentSchema.safeParse({ ...attachment, size: 1073741824 })
             .success,
-        true
+        false
     );
-    assert.equal(
-        ChatAttachmentSchema.safeParse({
-            ...attachment,
-            size: Number.MAX_SAFE_INTEGER,
-        }).success,
-        true
-    );
-    for (const size of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
-        assert.equal(
-            ChatAttachmentSchema.safeParse({ ...attachment, size }).success,
-            false
-        );
-    }
 });
 
-test('PostChatRequestSchema accepts ten attachments and rejects eleven', () => {
+test('PostChatRequestSchema accepts eight attachments and rejects nine', () => {
     const attachments = (count: number) =>
         Array.from({ length: count }, (_, index) => ({
             kind: 'file',
             url: `https://example.invalid/attachment/${index + 1}`,
-            size: 1073741824,
         }));
     const request = (count: number) => ({
         surface: 'discord',
@@ -566,8 +553,8 @@ test('PostChatRequestSchema accepts ten attachments and rejects eleven', () => {
         attachments: attachments(count),
     });
 
-    assert.equal(PostChatRequestSchema.safeParse(request(10)).success, true);
-    assert.equal(PostChatRequestSchema.safeParse(request(11)).success, false);
+    assert.equal(PostChatRequestSchema.safeParse(request(8)).success, true);
+    assert.equal(PostChatRequestSchema.safeParse(request(9)).success, false);
 });
 
 test('openapi ChatRequest documents optional mode/review/trace request controls', () => {
@@ -595,7 +582,7 @@ test('openapi ChatRequest documents optional mode/review/trace request controls'
     assert.match(chatRequestSection, /traceTarget:\s*\n\s*type:\s*object/);
     assert.match(
         chatRequestSection,
-        /attachments:\s*\n\s*type:\s*array\s*\n\s*maxItems:\s*10/u
+        /attachments:\s*\n\s*type:\s*array\s*\n\s*maxItems:\s*8/u
     );
     assert.equal(
         /required:\s*[\s\S]*-\s*botPersonaId/.test(chatRequestSection),
@@ -621,14 +608,13 @@ test('openapi ChatRequest documents optional mode/review/trace request controls'
     assert.ok(!/generation:/.test(chatRequestSection));
 });
 
-test('OpenAPI ChatAttachment documents a safe optional request size', () => {
+test('OpenAPI ChatAttachment omits caller-reported size metadata', () => {
     const attachmentSchema = openApiSource
         .split('\n        ChatAttachment:')[1]
         ?.split('\n        ChatCapabilities:')[0];
 
     assert.ok(attachmentSchema);
-    assert.match(attachmentSchema, /size:[\s\S]*?maximum:\s*9007199254740991/u);
-    assert.match(attachmentSchema, /request metadata only/iu);
+    assert.doesNotMatch(attachmentSchema, /\n\s+size:/u);
 });
 
 test('ResponseMetadataSchema remains tolerant for forward-compatible responses', () => {
@@ -659,27 +645,15 @@ test('ResponseMetadataSchema validates content-free attachment activity', () => 
         {
             slot: 3,
             mediaType: 'image/png',
-            byteLength: 2048,
             outcome: 'processing_failed',
             reason: 'download_failed',
         },
         {
             slot: 8,
-            mediaType: 'application/octet-stream',
+            mediaType: 'text/plain',
             byteLength: 262144,
-            outcome: 'not_read',
-        },
-        {
-            slot: 9,
-            mediaType: 'application/octet-stream',
-            byteLength: 1073741824,
-            outcome: 'not_read',
-        },
-        {
-            slot: 10,
-            mediaType: 'application/octet-stream',
-            byteLength: Number.MAX_SAFE_INTEGER,
-            outcome: 'not_processed',
+            outcome: 'text_read',
+            modelInputDisposition: 'unknown',
         },
     ];
     const parsed = ResponseMetadataSchema.safeParse({
@@ -694,8 +668,9 @@ test('ResponseMetadataSchema validates content-free attachment activity', () => 
 
     for (const invalidActivity of [
         [{ slot: 0, outcome: 'text_read' }],
-        [{ slot: 11, outcome: 'text_read' }],
+        [{ slot: 9, outcome: 'text_read' }],
         [{ slot: 1, byteLength: -1, outcome: 'text_read' }],
+        [{ slot: 1, byteLength: 262145, outcome: 'text_read' }],
         [
             {
                 slot: 1,
@@ -732,26 +707,25 @@ test('ResponseMetadataSchema validates content-free attachment activity', () => 
     }
 });
 
-test('OpenAPI attachment activity keeps ten slots and safe integer byte lengths', () => {
+test('OpenAPI attachment activity keeps eight slots and measured byte lengths', () => {
     const attachmentSchema = openApiSource
         .split('\n        AttachmentActivity:')[1]
         ?.split('\n        ResponseMetadataBase:')[0];
 
     assert.ok(attachmentSchema);
-    assert.match(attachmentSchema, /slot:[\s\S]*?maximum:\s*10/u);
+    assert.match(attachmentSchema, /slot:[\s\S]*?maximum:\s*8/u);
     const byteLengthMaximum = Number(
         attachmentSchema.match(/byteLength:[\s\S]*?maximum:\s*(\d+)/u)?.[1]
     );
-    assert.equal(byteLengthMaximum, Number.MAX_SAFE_INTEGER);
-    assert.ok(byteLengthMaximum > 262144);
+    assert.equal(byteLengthMaximum, 262144);
     assert.match(attachmentSchema, /mediaType:[\s\S]*?maxLength:\s*127/u);
     const byteLengthProperty = attachmentSchema
         .split('\n                byteLength:')[1]
         ?.split('\n                outcome:')[0];
     assert.ok(byteLengthProperty);
-    assert.match(byteLengthProperty, /reported attachment size/u);
-    assert.match(byteLengthProperty, /measured text bytes/u);
-    assert.match(byteLengthProperty, /omitted when unknown/iu);
+    assert.doesNotMatch(byteLengthProperty, /reported attachment size/u);
+    assert.match(byteLengthProperty, /measured from downloaded bytes/u);
+    assert.match(byteLengthProperty, /omitted when\s+unknown/iu);
     assert.match(
         byteLengthProperty,
         /does not establish[\s\S]*successfully\s+read/u

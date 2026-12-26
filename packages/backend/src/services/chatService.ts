@@ -407,7 +407,7 @@ const getAttachmentActivityFromCitation = (
     >
 ): AttachmentActivity | undefined => {
     const slot = getDiscordAttachmentSlot(citation);
-    if (slot === undefined) return undefined;
+    if (slot === undefined || slot > 8) return undefined;
 
     if (citation.title === `Discord attachment ${slot} (text)`) {
         return {
@@ -474,32 +474,22 @@ const normalizeAttachmentMediaType = (
 
 const getSafeAttachmentActivityMetadata = (
     metadata: readonly AttachmentActivityMetadata[]
-): ReadonlyMap<
-    number,
-    Pick<AttachmentActivity, 'mediaType' | 'byteLength'>
-> => {
+): ReadonlyMap<number, Pick<AttachmentActivity, 'mediaType'>> => {
     const metadataBySlot = new Map<
         number,
-        Pick<AttachmentActivity, 'mediaType' | 'byteLength'>
+        Pick<AttachmentActivity, 'mediaType'>
     >();
     for (const attachment of metadata) {
         if (
             !Number.isSafeInteger(attachment.slot) ||
             attachment.slot < 1 ||
-            attachment.slot > 10
+            attachment.slot > 8
         ) {
             continue;
         }
         const mediaType = normalizeAttachmentMediaType(attachment.contentType);
-        const byteLength =
-            typeof attachment.size === 'number' &&
-            Number.isSafeInteger(attachment.size) &&
-            attachment.size >= 0
-                ? attachment.size
-                : undefined;
         metadataBySlot.set(attachment.slot, {
             ...(mediaType !== undefined && { mediaType }),
-            ...(byteLength !== undefined && { byteLength }),
         });
     }
     return metadataBySlot;
@@ -542,7 +532,7 @@ const buildDiscordAttachmentActivity = (
                 Number.isSafeInteger(measuredByteLength) &&
                 measuredByteLength! >= 0
                     ? measuredByteLength
-                    : metadata?.byteLength;
+                    : undefined;
             activityBySlot.set(activity.slot, {
                 ...activity,
                 ...(metadata?.mediaType !== undefined && {
@@ -1303,7 +1293,6 @@ export type RunChatMessagesInput = {
     attachmentActivityMetadata?: readonly {
         slot: number;
         contentType?: string;
-        size?: number;
     }[];
     /** Backend-resolved explicit memories; model input keeps them user-level advisory data. */
     advisoryUserMemories?: readonly string[];

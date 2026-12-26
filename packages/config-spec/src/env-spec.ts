@@ -2662,7 +2662,7 @@ export const envEntries = [
 
     defineWorkflowIntegerEnv(
         'CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_MAX_FILES',
-        'Maximum number of Discord text attachments read per message (1 through 10).',
+        'Maximum number of Discord text attachments read per message (1 through 8).',
         5
     ),
     defineWorkflowIntegerEnv(

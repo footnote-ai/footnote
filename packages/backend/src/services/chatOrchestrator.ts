@@ -1769,11 +1769,6 @@ export const createChatOrchestrator = ({
                                 ...(attachment.contentType !== undefined && {
                                     contentType: attachment.contentType,
                                 }),
-                                ...(attachment.size !== undefined &&
-                                    Number.isSafeInteger(attachment.size) &&
-                                    attachment.size >= 0 && {
-                                        size: attachment.size,
-                                    }),
                             })
                         ),
                 }),

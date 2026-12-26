@@ -139,6 +139,11 @@ test('Discord text attachment limits are bounded runtime settings in footnote.ya
             path
         );
     }
+    assert.match(
+        envSpecByKey.CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_MAX_FILES
+            ?.description ?? '',
+        /1 through 8/u
+    );
 });
 
 test('voice default mode is editable in setup YAML and defaults to Standard', () => {

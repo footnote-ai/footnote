@@ -794,8 +794,6 @@ export class MessageProcessor {
                         : ('file' as const),
                     url: attachment.url,
                     contentType: attachment.contentType ?? undefined,
-                    ...(Number.isSafeInteger(attachment.size) &&
-                        attachment.size >= 0 && { size: attachment.size }),
                 })),
                 capabilities: {
                     canReact: true,

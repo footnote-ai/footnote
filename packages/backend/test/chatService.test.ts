@@ -1760,15 +1760,13 @@ test('Discord file-scan citations stay content-free through response and trace m
             {
                 slot: 1,
                 contentType: 'TEXT/PLAIN; charset=utf-8',
-                size: 19,
             },
             {
                 slot: 2,
                 contentType: 'VIDEO/MP4; codecs=synthetic',
-                size: 300_000,
             },
-            { slot: 3, contentType: 'text/plain', size: 400_000 },
-            { slot: 4, contentType: 'image/png', size: 2_048 },
+            { slot: 3, contentType: 'text/plain' },
+            { slot: 4, contentType: 'image/png' },
         ],
     });
 
@@ -1792,7 +1790,6 @@ test('Discord file-scan citations stay content-free through response and trace m
         {
             slot: 2,
             mediaType: 'video/mp4',
-            byteLength: 300_000,
             outcome: 'not_read',
             reason: 'unsupported_format',
             modelInputDisposition: 'not_applicable',
@@ -1800,7 +1797,6 @@ test('Discord file-scan citations stay content-free through response and trace m
         {
             slot: 3,
             mediaType: 'text/plain',
-            byteLength: 400_000,
             outcome: 'processing_failed',
             reason: 'download_failed',
             modelInputDisposition: 'not_applicable',
@@ -1808,7 +1804,6 @@ test('Discord file-scan citations stay content-free through response and trace m
         {
             slot: 4,
             mediaType: 'image/png',
-            byteLength: 2_048,
             outcome: 'image_described',
             modelInputDisposition: 'not_applicable',
         },

@@ -53,7 +53,7 @@ fall back to the default.
 
 | Environment setting                                    | `footnote.yaml` key                                    | Default | Allowed range |
 | ------------------------------------------------------ | ------------------------------------------------------ | ------: | ------------: |
-| `CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_MAX_FILES`       | `chat-context-discord-text-attachment-max-files`       |       5 |          1–10 |
+| `CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_MAX_FILES`       | `chat-context-discord-text-attachment-max-files`       |       5 |           1–8 |
 | `CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_MAX_FILE_BYTES`  | `chat-context-discord-text-attachment-max-file-bytes`  |  65,536 |     1–262,144 |
 | `CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_MAX_TOTAL_BYTES` | `chat-context-discord-text-attachment-max-total-bytes` | 131,072 |     1–524,288 |
 | `CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_TIMEOUT_MS`      | `chat-context-discord-text-attachment-timeout-ms`      |   8,000 |      1–30,000 |

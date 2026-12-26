@@ -755,25 +755,21 @@ test('Discord conversation snapshots and stored trace metadata omit attachment s
                     kind: 'file',
                     url: attachmentSources[0]!,
                     contentType: 'text/plain',
-                    size: 19,
                 },
                 {
                     kind: 'file',
                     url: attachmentSources[1]!,
                     contentType: 'video/mp4',
-                    size: 300_000,
                 },
                 {
                     kind: 'file',
                     url: attachmentSources[2]!,
                     contentType: 'text/plain',
-                    size: 400_000,
                 },
                 {
                     kind: 'image',
                     url: attachmentSources[3]!,
                     contentType: 'image/png',
-                    size: 2_048,
                 },
             ],
         })

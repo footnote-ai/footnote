@@ -2399,7 +2399,7 @@ components:
                         $ref: '#/components/schemas/ChatConversationMessage'
                 attachments:
                     type: array
-                    maxItems: 10
+                    maxItems: 8
                     items:
                         $ref: '#/components/schemas/ChatAttachment'
                 capabilities:
@@ -2646,13 +2646,6 @@ components:
                 contentType:
                     type: string
                     minLength: 1
-                size:
-                    type: integer
-                    minimum: 0
-                    maximum: 9007199254740991
-                    description: >-
-                        Safe reported attachment size in bytes when available. Request metadata only; omitted when
-                        unavailable.
             required:
                 - kind
                 - url
@@ -7440,7 +7433,7 @@ components:
                 slot:
                     type: integer
                     minimum: 1
-                    maximum: 10
+                    maximum: 8
                 mediaType:
                     type: string
                     minLength: 3
@@ -7449,11 +7442,10 @@ components:
                 byteLength:
                     type: integer
                     minimum: 0
-                    maximum: 9007199254740991
+                    maximum: 262144
                     description: >-
-                        Safe integer byte count: measured text bytes for successful text reads, otherwise reported
-                        attachment size when available. Omitted when unknown. This count does not establish that the
-                        attachment body was successfully read.
+                        Safe integer byte count measured from downloaded bytes for successful text reads. Omitted when
+                        unknown. This count does not establish that the attachment body was successfully read.
                 outcome:
                     type: string
                     enum:

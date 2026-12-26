@@ -75,17 +75,13 @@ does not manufacture a prepared Trace identity.
 The footnote is a focused view of response metadata, not a replacement for the
 full response or trace.
 
-When response metadata includes attachment activity, the web answer and trace
-show a compact per-slot disclosure with processing outcome, normalized media
-type and byte length when known. Successful text reads use measured text bytes;
-other outcomes use the reported attachment size when available. The count is
-absent when unknown; it does not establish that the body was successfully read.
-Text rows show whether extracted text was included, truncated or omitted from
-assembled model input; this records request assembly and does not establish
-what a model read or relied on. The disclosure lists response generation
-providers from recorded execution metadata, or says they are unknown. That list
-is response-wide and does not identify which attachments, if any, were sent to
-a provider. It does not show filenames, source URLs, attachment contents or
+Response metadata can include content-free per-slot attachment activity for
+Discord file scans. Entries report processing outcome and normalized media type
+when known. Successful text reads include byte length measured from downloaded
+bytes; other outcomes omit byte length. Text entries show whether extracted
+text was included, truncated or omitted from assembled model input. This records
+request assembly and does not establish what a model read or relied on. The
+metadata does not include filenames, source URLs, attachment contents or
 per-file cost. Existing workflow details remain
 the source for step-level token and cost totals.
 

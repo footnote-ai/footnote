@@ -44,29 +44,14 @@ const DISCORD_TEXT_ATTACHMENT_EVIDENCE_MARKER =
 const DISCORD_ATTACHMENT_DERIVED_INPUT_PLACEHOLDER =
     '[Discord attachment-derived model input omitted from debug capture.]';
 
-const redactDiscordTextAttachmentEvidence = (
+const hasDiscordTextAttachmentEvidence = (
     messages: GenerationRequest['messages']
-): { messages: GenerationRequest['messages']; redacted: boolean } => {
-    let redacted = false;
-    const redactedMessages = messages.map((message) => {
-        if (
-            typeof message.content !== 'string' ||
-            !message.content.includes(DISCORD_TEXT_ATTACHMENT_EVIDENCE_MARKER)
-        ) {
-            return message;
-        }
-
-        redacted = true;
-        const attachmentPrefix =
-            /^\[Attachment \d+\]\s*/u.exec(message.content)?.[0] ?? '';
-        return {
-            ...message,
-            content: `${attachmentPrefix}[Discord text attachment contents redacted from debug capture.]`,
-        };
-    });
-
-    return { messages: redactedMessages, redacted };
-};
+): boolean =>
+    messages.some(
+        (message) =>
+            typeof message.content === 'string' &&
+            message.content.includes(DISCORD_TEXT_ATTACHMENT_EVIDENCE_MARKER)
+    );
 
 type CaptureSession = {
     runId: string;
@@ -173,20 +158,15 @@ export const createModelDebugCapturingRuntime = (
             return runtime.generate(request);
         }
 
-        const captureMessages = redactDiscordTextAttachmentEvidence(
-            request.messages
-        );
-        if (captureMessages.redacted) {
+        if (hasDiscordTextAttachmentEvidence(request.messages)) {
             session.attachmentContextObserved = true;
         }
         const attachmentContextObserved =
             session.attachmentContextObserved === true;
         const input = boundAndRedactDebugText(
-            captureMessages.redacted
-                ? JSON.stringify(captureMessages.messages)
-                : attachmentContextObserved
-                  ? DISCORD_ATTACHMENT_DERIVED_INPUT_PLACEHOLDER
-                  : JSON.stringify(request.messages)
+            attachmentContextObserved
+                ? DISCORD_ATTACHMENT_DERIVED_INPUT_PLACEHOLDER
+                : JSON.stringify(request.messages)
         );
         const record: ModelDebugCaptureRecord = {
             runId: session.runId,

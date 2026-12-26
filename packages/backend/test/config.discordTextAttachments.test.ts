@@ -25,13 +25,13 @@ test('Discord text attachment limits keep the existing bounded defaults', () => 
 test('Discord text attachment limits accept safe in-range overrides', () => {
     assert.deepEqual(
         getDiscordTextAttachmentLimits({
-            CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_MAX_FILES: '7',
+            CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_MAX_FILES: '8',
             CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_MAX_FILE_BYTES: '131072',
             CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_MAX_TOTAL_BYTES: '262144',
             CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_TIMEOUT_MS: '12000',
         }),
         {
-            maxFiles: 7,
+            maxFiles: 8,
             maxFileBytes: 131_072,
             maxTotalBytes: 262_144,
             timeoutMs: 12_000,
@@ -43,7 +43,7 @@ test('Discord text attachment limits fall back on invalid or unsafe values', () 
     const warnings: string[] = [];
     const { chatWorkflow } = buildServiceSections(
         {
-            CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_MAX_FILES: '0',
+            CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_MAX_FILES: '9',
             CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_MAX_FILE_BYTES: '262145',
             CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_MAX_TOTAL_BYTES: 'Infinity',
             CHAT_CONTEXT_DISCORD_TEXT_ATTACHMENT_TIMEOUT_MS: '9007199254740992',
