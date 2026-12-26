@@ -128,6 +128,9 @@ export type RuntimeConfig = {
         serviceToken: string | null;
         maxBodyBytes: number;
     };
+    discordAdapter: {
+        apiToken: string | null;
+    };
     agent: {
         apiToken: string | null;
     };

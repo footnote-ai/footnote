@@ -86,6 +86,17 @@ test('workflow allowance overrides use canonical YAML paths', () => {
     }
 });
 
+test('Discord adapter token is a shared secret used by backend and bot', () => {
+    const tokenSpec = envSpecByKey.DISCORD_ADAPTER_API_TOKEN;
+
+    assert.equal(tokenSpec?.secret, true);
+    assert.equal(tokenSpec?.owner, 'shared');
+    assert.deepEqual(tokenSpec?.usedBy, [
+        'packages/backend/src/config/sections/services.ts',
+        'packages/discord-bot/src/config/runtime.ts',
+    ]);
+});
+
 test('Discord text attachment limits are bounded runtime settings in footnote.yaml', () => {
     const limits = [
         [

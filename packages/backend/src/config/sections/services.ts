@@ -165,6 +165,7 @@ export const buildServiceSections = (
 ): Pick<
     RuntimeConfig,
     | 'reflect'
+    | 'discordAdapter'
     | 'agent'
     | 'adminSettings'
     | 'trace'
@@ -179,6 +180,9 @@ export const buildServiceSections = (
             'REFLECT_API_MAX_BODY_BYTES',
             warn
         ),
+    },
+    discordAdapter: {
+        apiToken: parseOptionalTrimmedString(env.DISCORD_ADAPTER_API_TOKEN),
     },
     agent: {
         apiToken: parseOptionalTrimmedString(env.AGENT_API_TOKEN),

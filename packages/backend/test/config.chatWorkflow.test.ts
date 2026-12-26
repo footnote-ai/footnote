@@ -72,6 +72,15 @@ test('trusted agent token is read from AGENT_API_TOKEN', () => {
     assert.equal(agent.apiToken, 'agent-secret');
 });
 
+test('Discord adapter token is read from its dedicated shared secret', () => {
+    const { discordAdapter } = buildServiceSections(
+        { DISCORD_ADAPTER_API_TOKEN: '  discord-adapter-secret  ' },
+        () => undefined
+    );
+
+    assert.equal(discordAdapter.apiToken, 'discord-adapter-secret');
+});
+
 test('presentation stays disabled but has the tested DeepSeek profile and timeout defaults', () => {
     const { chatWorkflow } = buildServiceSections({}, () => undefined);
 

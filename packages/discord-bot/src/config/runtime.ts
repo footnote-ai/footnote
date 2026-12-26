@@ -638,6 +638,7 @@ const backendBaseUrl =
 bootstrapLogger.info(`Using backend base URL: ${backendBaseUrl}`);
 
 const traceApiToken = process.env.TRACE_API_TOKEN?.trim();
+const discordAdapterApiToken = process.env.DISCORD_ADAPTER_API_TOKEN?.trim();
 const serviceToken =
     process.env.REFLECT_SERVICE_TOKEN?.trim() ??
     process.env.SERVICE_TOKEN?.trim();
@@ -686,6 +687,7 @@ export const runtimeConfig = {
     webBaseUrl,
     backendBaseUrl,
     traceApiToken,
+    discordAdapterApiToken,
     serviceToken,
     webhookPort: getIntegerEnv('WEBHOOK_PORT', envDefaultValues.WEBHOOK_PORT),
     api: {

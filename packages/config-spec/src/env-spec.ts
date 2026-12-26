@@ -2119,6 +2119,23 @@ export const envEntries = [
     }),
 
     defineEnv({
+        key: 'DISCORD_ADAPTER_API_TOKEN',
+        owner: 'shared',
+        stage: 'runtime',
+        section: 'discord-bot',
+        required: false,
+        secret: true,
+        kind: 'string',
+        description:
+            'Shared secret required by both backend and Discord bot to authenticate Discord adapter chat ingress.',
+        defaultValue: noDefault(),
+        usedBy: [
+            'packages/backend/src/config/sections/services.ts',
+            'packages/discord-bot/src/config/runtime.ts',
+        ],
+    }),
+
+    defineEnv({
         key: 'AGENT_API_TOKEN',
         owner: 'backend',
         stage: 'runtime',

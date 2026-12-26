@@ -1134,6 +1134,11 @@ components:
                   required:
                       - responseId
     securitySchemes:
+        DiscordAdapterToken:
+            type: apiKey
+            in: header
+            name: x-discord-adapter-token
+            description: Dedicated shared secret for authenticated Discord adapter chat ingress.
         TraceToken:
             type: apiKey
             in: header

@@ -100,6 +100,7 @@ export const createDiscordApiClient = ({
     defaultTimeoutMs,
     fetchImpl,
     traceApiToken,
+    discordAdapterToken,
 }: CreateDiscordApiClientOptions): DiscordApiClient => {
     const { requestJson } = createApiTransport({
         baseUrl,
@@ -122,7 +123,7 @@ export const createDiscordApiClient = ({
         ...createInternalTextApi(requestJson, { traceApiToken }),
         ...createInternalVoiceApi(requestJson, { traceApiToken }),
         ...createRecoverableTaskApi(requestJson, { traceApiToken }),
-        ...createChatApi(requestJson, { traceApiToken }),
+        ...createChatApi(requestJson, { traceApiToken, discordAdapterToken }),
         ...createTraceApi(requestJson, { traceApiToken }),
         ...createDiscordAccountApi(requestJson, traceApiToken),
     };
