@@ -56,6 +56,8 @@ type BuildModelInputParams = {
         evidence?: ModelInputEvidence;
     };
     contextStepRequests: readonly ContextStepRequest[];
+    /** Messages appended by the caller that belong in the same input budget. */
+    additionalMessages?: readonly RuntimeMessage[];
     advisoryUserMemories?: readonly string[];
     modelInputMaxTokens?: number;
     omitAttachmentTextForUnknownRuntimeContext?: boolean;
@@ -131,6 +133,7 @@ const readDiscordAttachmentTextEvidence = (
 
 type ModelInputRouteCandidate = {
     profileId: string;
+    /** Selection metadata only; `profileId` is the resolved route member. */
     chooseOneCandidates?: readonly string[];
 };
 
@@ -145,9 +148,6 @@ const reachableProfileIds = (
     const profileIds = new Set<string>();
     for (const candidate of candidates) {
         profileIds.add(candidate.profileId);
-        candidate.chooseOneCandidates?.forEach((profileId) =>
-            profileIds.add(profileId)
-        );
     }
     return profileIds;
 };
@@ -456,6 +456,7 @@ export const buildModelInputWithAttachmentDispositions = (
         input.advisoryUserMemories ?? []
     );
     const planMessage = buildPlanMessage(input.results.plan);
+    const additionalMessages = [...(input.additionalMessages ?? [])];
     const fixedMessages = [
         ...baseMessages,
         ...projectedResultMessages
@@ -463,6 +464,7 @@ export const buildModelInputWithAttachmentDispositions = (
             .map(({ message }) => message),
         ...memoryMessages,
         ...(planMessage === undefined ? [] : [planMessage]),
+        ...additionalMessages,
     ];
     const budgetedResults = buildBudgetedResultMessages({
         results: projectedResultMessages,
@@ -476,6 +478,7 @@ export const buildModelInputWithAttachmentDispositions = (
         ...budgetedResults.messages,
         ...memoryMessages,
         ...(planMessage === undefined ? [] : [planMessage]),
+        ...additionalMessages,
     ];
     return {
         modelInput: {

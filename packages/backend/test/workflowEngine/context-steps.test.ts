@@ -1588,6 +1588,7 @@ test('runBoundedReviewWorkflow preserves measured attachment metadata when gener
     assert.deepEqual(result.discordAttachmentReadMetadata, [
         { slot: 1, byteLength: 37 },
     ]);
+    assert.equal(result.modelInputAttachmentDispositions, undefined);
 });
 
 test('runBoundedReviewWorkflow keeps planning valid without retrieval for a terminal action', async () => {
@@ -1734,6 +1735,9 @@ test('runBoundedReviewWorkflow keeps planning valid without retrieval for a term
         throw new Error('Expected terminal action outcome');
     }
     assert.equal(result.terminalAction.responseAction, 'react');
+    assert.equal(result.plannerStepResult?.plan.action, 'react');
+    assert.equal(result.planContinuation?.continuation, 'terminal_action');
+    assert.equal(result.modelInputAttachmentDispositions, undefined);
     assert.equal(result.workflowLineage.terminationReason, 'goal_satisfied');
     assert.equal(
         result.workflowLineage.steps.some((step) => step.stepKind === 'tool'),

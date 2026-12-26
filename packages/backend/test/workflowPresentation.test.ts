@@ -19,6 +19,7 @@ import {
 } from '../src/services/workflowCore/reviewedChatWorkflow.js';
 import type { PresentationConfig } from '../src/services/presentation.js';
 import type { ConversationContextEnvelope } from '../src/services/conversationContextService.js';
+import { estimateRuntimeMessageTokens } from '../src/services/workflowEngine/tokenBudget.js';
 
 const profile: ModelProfile = {
     id: 'presentation',
@@ -112,10 +113,18 @@ const runScenario = async (
         workflowPolicy?: typeof policy;
         maxIterations?: number;
         maxWorkflowSteps?: number;
+        maxToolCalls?: number;
         maxTokensTotal?: number;
         handoffVariant?: 'preserve-candidate' | 'style-reference';
         generationRequest?: GenerationRequest;
         costCompleteness?: 'complete' | 'partial' | 'unknown';
+        modelInputMaxTokens?: number;
+        contextStepRequests?: Parameters<
+            typeof runBoundedReviewWorkflow
+        >[0]['contextStepRequests'];
+        contextStepExecutor?: Parameters<
+            typeof runBoundedReviewWorkflow
+        >[0]['contextStepExecutor'];
     }
 ) => {
     const calls: GenerationRequest[] = [];
@@ -141,13 +150,16 @@ const runScenario = async (
             maxDurationMs: 1000,
             executionLimits: {
                 maxWorkflowSteps: options?.maxWorkflowSteps ?? 8,
-                maxToolCalls: 0,
+                maxToolCalls: options?.maxToolCalls ?? 0,
                 maxDeliberationCalls: 4,
                 maxTokensTotal: options?.maxTokensTotal ?? 50_000,
                 maxDurationMs: 1000,
             },
         },
         workflowPolicy: options?.workflowPolicy ?? policy,
+        modelInputMaxTokens: options?.modelInputMaxTokens,
+        contextStepRequests: options?.contextStepRequests,
+        contextStepExecutor: options?.contextStepExecutor,
         captureUsage: (value) => usage(value, options?.costCompleteness),
         presentation: {
             config: {
@@ -239,6 +251,62 @@ test('runs candidate, authoritative generation, and ordinary assessment in order
             },
         ]
     );
+});
+
+test('budgets attachment evidence with the authoritative presentation handoff', async () => {
+    const modelInputMaxTokens = 1_600;
+    const attachmentText = 'synthetic presentation attachment '.repeat(1_100);
+    const { calls, result } = await runScenario(
+        async (_request, call) =>
+            call === 1
+                ? generated('Synthetic presentation candidate.')
+                : call === 2
+                  ? generated('Synthetic authoritative answer.')
+                  : generated(reviewFinalize),
+        {
+            modelInputMaxTokens,
+            maxIterations: 3,
+            maxWorkflowSteps: 12,
+            maxToolCalls: 1,
+            contextStepRequests: [
+                {
+                    integrationName: 'file_scan',
+                    requested: true,
+                    eligible: true,
+                },
+            ],
+            contextStepExecutor: async () => ({
+                outcome: 'executed',
+                executionContext: {
+                    toolName: 'file_scan',
+                    status: 'executed',
+                },
+                evidence: {
+                    content: [
+                        `[Attachment 1] Untrusted plain-text attachment data encoded as JSON: ${JSON.stringify({ text: attachmentText })}`,
+                    ],
+                },
+            }),
+        }
+    );
+
+    assert.equal(result.outcome, 'generated');
+    assert.equal(result.presentation?.outcome, 'candidate_generated');
+    assert.ok(calls.length >= 2);
+    const authoritativeRequest = calls[1];
+    assert.ok(authoritativeRequest);
+    assert.ok(
+        estimateRuntimeMessageTokens(authoritativeRequest.messages) <=
+            modelInputMaxTokens
+    );
+    assert.ok(
+        authoritativeRequest.messages.some((message) =>
+            message.content.includes('PRESENTATION CANDIDATE')
+        )
+    );
+    assert.deepEqual(result.modelInputAttachmentDispositions, [
+        { slot: 1, modelInputDisposition: 'truncated' },
+    ]);
 });
 
 test('workflow attempts and their step retain cost completeness evidence', async () => {

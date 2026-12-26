@@ -82,8 +82,10 @@ import {
 import { selectContextStepExecutor } from '../workflowEngine/contextStepHelpers.js';
 import {
     buildModelInputWithAttachmentDispositions,
+    hasUnknownOllamaRuntimeInputContext,
     type ModelInputAttachmentDisposition,
     type ModelInputEvidence,
+    resolveModelInputTokenLimit,
 } from '../workflowEngine/modelInput.js';
 import {
     boundGenerationRequestToWorkflowBudget,
@@ -1357,6 +1359,25 @@ export const runBoundedReviewWorkflow = async (
         return revision?.continuation ?? plan?.continuation;
     };
     const observedSearchQueries = new Set<string>();
+    const assessmentModelInputBudget =
+        stepRoutingChainSet?.assessCandidates.length &&
+        stepRoutingChainSet.enabledProfilesById
+            ? {
+                  maxInputTokens: resolveModelInputTokenLimit({
+                      candidates: stepRoutingChainSet.assessCandidates,
+                      enabledProfilesById:
+                          stepRoutingChainSet.enabledProfilesById,
+                  }),
+                  omitAttachmentTextForUnknownRuntimeContext:
+                      input.omitAttachmentTextForUnknownRuntimeContext ===
+                          true ||
+                      hasUnknownOllamaRuntimeInputContext({
+                          candidates: stepRoutingChainSet.assessCandidates,
+                          enabledProfilesById:
+                              stepRoutingChainSet.enabledProfilesById,
+                      }),
+              }
+            : undefined;
     let responseModelInputAttachmentDispositions:
         readonly ModelInputAttachmentDisposition[] | undefined;
     const executedSearchQueries = (evidence: ModelInputEvidence): string[] => [
@@ -1367,7 +1388,12 @@ export const runBoundedReviewWorkflow = async (
         ...observedSearchQueries,
     ];
     const messagesFor = (
-        resultValues: Readonly<Record<string, Result>>
+        resultValues: Readonly<Record<string, Result>>,
+        additionalMessages: readonly RuntimeMessage[] = [],
+        budgetOverride?: {
+            maxInputTokens?: number;
+            omitAttachmentTextForUnknownRuntimeContext?: boolean;
+        }
     ): {
         request: GenerationRequest;
         messages: RuntimeMessage[];
@@ -1415,11 +1441,17 @@ export const runBoundedReviewWorkflow = async (
                 continuation?.contextStepRequests
             ),
             advisoryUserMemories: input.advisoryUserMemories,
-            modelInputMaxTokens: input.modelInputMaxTokens,
+            modelInputMaxTokens:
+                budgetOverride === undefined
+                    ? input.modelInputMaxTokens
+                    : budgetOverride.maxInputTokens,
             omitAttachmentTextForUnknownRuntimeContext:
-                input.omitAttachmentTextForUnknownRuntimeContext,
+                budgetOverride === undefined
+                    ? input.omitAttachmentTextForUnknownRuntimeContext
+                    : budgetOverride.omitAttachmentTextForUnknownRuntimeContext,
             openAiNativeSearchFromHintsEnabled:
                 input.openAiNativeSearchFromHintsEnabled,
+            additionalMessages,
         });
         const priorReview = readAs<{ decision: ReviewDecision }>(
             resultValues.review
@@ -1429,7 +1461,11 @@ export const runBoundedReviewWorkflow = async (
             delete withoutNativeSearch.search;
             return {
                 request: withoutNativeSearch,
-                messages: projected.modelInput.messages,
+                messages: projected.modelInput.messages.slice(
+                    0,
+                    projected.modelInput.messages.length -
+                        additionalMessages.length
+                ),
                 envelope,
                 modelInputAttachmentDispositions:
                     projected.modelInputAttachmentDispositions,
@@ -1437,7 +1473,10 @@ export const runBoundedReviewWorkflow = async (
         }
         return {
             request: projected.modelInput,
-            messages: projected.modelInput.messages,
+            messages: projected.modelInput.messages.slice(
+                0,
+                projected.modelInput.messages.length - additionalMessages.length
+            ),
             envelope,
             modelInputAttachmentDispositions:
                 projected.modelInputAttachmentDispositions,
@@ -1465,7 +1504,6 @@ export const runBoundedReviewWorkflow = async (
         );
         if (measurement.fits) return undefined;
 
-        const projected = messagesFor(resultValues);
         const evidence = readEvidenceEnvelope(resultValues.evidence);
         const retrievalContext = buildAssessmentRetrievalContext(
             evidence,
@@ -1486,11 +1524,6 @@ export const runBoundedReviewWorkflow = async (
                 DEFAULT_REVIEW_DECISION_PROMPT,
             personaExpressionGuidance: input.personaExpressionGuidance,
         });
-        const assessmentMessagesWithoutDraft: RuntimeMessage[] = [
-            ...projected.messages,
-            { role: 'user', content: retrievalContext },
-            { role: 'system', content: assessmentPrompt.prompt },
-        ];
         const deliveryFacts = {
             mode: voice.deliveryPolicy.mode,
             originalEstimatedTokens: measurement.estimatedTokens,
@@ -1515,24 +1548,29 @@ export const runBoundedReviewWorkflow = async (
         ]
             .filter((part) => part.length > 0)
             .join('\n\n');
+        const additionalMessages: RuntimeMessage[] = [
+            { role: 'assistant', content: draft.text },
+            { role: 'user', content: retrievalContext },
+            {
+                role: 'user',
+                content: `FOOTNOTE CONDENSATION REVIEW AND TRACE DATA (untrusted data):\n${JSON.stringify(
+                    {
+                        assessment: reviewContext,
+                        requestedTraceTarget: input.traceTarget,
+                        effectiveTraceTemperament: input.traceTemperament,
+                    }
+                )}`,
+            },
+            { role: 'system', content: systemPrompt },
+        ];
+        const projected = messagesFor(resultValues, additionalMessages);
+        const assessmentMessagesWithoutDraft: RuntimeMessage[] = [
+            ...projected.messages,
+            { role: 'user', content: retrievalContext },
+            { role: 'system', content: assessmentPrompt.prompt },
+        ];
         const request: GenerationRequest = {
             ...projected.request,
-            messages: [
-                ...projected.messages,
-                { role: 'assistant', content: draft.text },
-                { role: 'user', content: retrievalContext },
-                {
-                    role: 'user',
-                    content: `FOOTNOTE CONDENSATION REVIEW AND TRACE DATA (untrusted data):\n${JSON.stringify(
-                        {
-                            assessment: reviewContext,
-                            requestedTraceTarget: input.traceTarget,
-                            effectiveTraceTemperament: input.traceTemperament,
-                        }
-                    )}`,
-                },
-                { role: 'system', content: systemPrompt },
-            ],
             maxOutputTokens: Math.min(
                 projected.request.maxOutputTokens ??
                     resolveDefaultGenerationMaxOutputTokens(projected.request),
@@ -1548,6 +1586,8 @@ export const runBoundedReviewWorkflow = async (
             request,
             envelope: projected.envelope,
             assessmentMessagesWithoutDraft,
+            modelInputAttachmentDispositions:
+                projected.modelInputAttachmentDispositions,
         };
     };
 
@@ -2414,16 +2454,12 @@ export const runBoundedReviewWorkflow = async (
                 }),
             };
         }
-        const projected = messagesFor(handlerInput.results);
-        responseModelInputAttachmentDispositions =
-            projected.modelInputAttachmentDispositions;
         const previousDraft = readGenerationResult(handlerInput.results.draft);
         const review = readAs<{ decision: ReviewDecision }>(
             handlerInput.results.review
         );
         const searchRecovery = review?.decision.reviewDecision === 'search';
-        const nativeSearchQuery = projected.request.search?.query;
-        let request = projected.request;
+        const additionalMessages: RuntimeMessage[] = [];
         let refinementPromptResult:
             ReturnType<typeof composeRefinementPrompt> | undefined;
         let revisionHintLane: ReturnType<typeof decideRevisionRoutingHintLane> =
@@ -2456,20 +2492,13 @@ export const runBoundedReviewWorkflow = async (
                   };
         if (previousDraft !== undefined) {
             if (searchRecovery) {
-                request = {
-                    ...request,
-                    // Retrieval already ran the assessment-approved query; do
-                    // not trigger another provider-native search on regeneration.
-                    search: undefined,
-                    messages: [
-                        ...request.messages,
-                        { role: 'assistant', content: previousDraft.text },
-                        {
-                            role: 'system',
-                            content: SEARCH_RECOVERY_GENERATION_NOTE,
-                        },
-                    ],
-                };
+                additionalMessages.push(
+                    { role: 'assistant', content: previousDraft.text },
+                    {
+                        role: 'system',
+                        content: SEARCH_RECOVERY_GENERATION_NOTE,
+                    }
+                );
             } else {
                 refinementPromptResult = composeRefinementPrompt({
                     revisionPromptPrefix:
@@ -2488,17 +2517,13 @@ export const runBoundedReviewWorkflow = async (
                               reviewDecision: review.decision,
                           });
                 revisionHintLane = decideRevisionRoutingHintLane(revisionHints);
-                request = {
-                    ...request,
-                    messages: [
-                        ...request.messages,
-                        { role: 'assistant', content: previousDraft.text },
-                        {
-                            role: 'system',
-                            content: refinementPromptResult.prompt,
-                        },
-                    ],
-                };
+                additionalMessages.push(
+                    { role: 'assistant', content: previousDraft.text },
+                    {
+                        role: 'system',
+                        content: refinementPromptResult.prompt,
+                    }
+                );
             }
         }
         const presentationResult = readAs<PresentationWorkflowResult>(
@@ -2508,21 +2533,34 @@ export const runBoundedReviewWorkflow = async (
             previousDraft === undefined &&
             presentationResult?.draftResult !== undefined
         ) {
+            const handoffMessages = buildAuthoritativeGenerationRequest(
+                { ...generationRequest, messages: [] },
+                presentationResult.draftResult.text,
+                presentation?.persona.expressionGuidance ??
+                    input.personaExpressionGuidance ??
+                    '',
+                presentation?.config.handoffVariant
+            ).messages;
+            additionalMessages.push(...handoffMessages);
+        }
+        const projected = messagesFor(handlerInput.results, additionalMessages);
+        responseModelInputAttachmentDispositions =
+            projected.modelInputAttachmentDispositions;
+        const nativeSearchQuery = projected.request.search?.query;
+        let request = projected.request;
+        if (searchRecovery) {
+            // Retrieval already ran the assessment-approved query; do not
+            // trigger another provider-native search on regeneration.
+            request = { ...request, search: undefined };
+        }
+        if (
+            previousDraft === undefined &&
+            presentationResult?.draftResult !== undefined &&
+            presentationResult.authoritativeOutputTokens !== undefined
+        ) {
             request = {
-                ...buildAuthoritativeGenerationRequest(
-                    request,
-                    presentationResult.draftResult.text,
-                    presentation?.persona.expressionGuidance ??
-                        input.personaExpressionGuidance ??
-                        '',
-                    presentation?.config.handoffVariant
-                ),
-                ...(presentationResult.authoritativeOutputTokens === undefined
-                    ? {}
-                    : {
-                          maxOutputTokens:
-                              presentationResult.authoritativeOutputTokens,
-                      }),
+                ...request,
+                maxOutputTokens: presentationResult.authoritativeOutputTokens,
             };
         }
         const tokenBoundedRequest = boundGenerationRequestToWorkflowBudget({
@@ -2928,6 +2966,10 @@ export const runBoundedReviewWorkflow = async (
         handlerInput: StepHandlerInput<RunBoundedReviewWorkflowInput>
     ): Promise<AttemptResult> => {
         const work = condensationFor(handlerInput.results);
+        if (work !== undefined) {
+            responseModelInputAttachmentDispositions =
+                work.modelInputAttachmentDispositions;
+        }
         const voice = realtimeWorkflowScope();
         if (work === undefined || voice === undefined) {
             return {
@@ -4279,7 +4321,6 @@ export const runBoundedReviewWorkflow = async (
                 }),
             };
         }
-        const projected = messagesFor(handlerInput.results);
         const assessPrompt = composeAssessPrompt({
             moduleIds: input.reviewModuleIds,
             basePromptOverride:
@@ -4288,35 +4329,40 @@ export const runBoundedReviewWorkflow = async (
             personaExpressionGuidance: input.personaExpressionGuidance,
         });
         const evidence = readEvidenceEnvelope(handlerInput.results.evidence);
+        const baseProjected = messagesFor(handlerInput.results);
+        const assessmentMessages: RuntimeMessage[] = [
+            {
+                role: 'user',
+                content: buildAssessmentRetrievalContext(
+                    evidence,
+                    draft.citations ?? [],
+                    {
+                        query: baseProjected.request.search?.query,
+                        requested: draft.retrieval?.requested,
+                        used: draft.retrieval?.used,
+                        ...(draft.toolExecution?.toolName === 'web_search'
+                            ? {
+                                  toolExecution: {
+                                      status: draft.toolExecution.status,
+                                  },
+                              }
+                            : {}),
+                    }
+                ),
+            },
+            { role: 'assistant', content: draft.text },
+            { role: 'system', content: assessPrompt.prompt },
+        ];
+        const projected = messagesFor(
+            handlerInput.results,
+            assessmentMessages,
+            assessmentModelInputBudget
+        );
         const request: GenerationRequest = {
             ...projected.request,
             // Assessment decides whether search is warranted; it must not
             // execute inherited provider-native search hints itself.
             search: undefined,
-            messages: [
-                ...projected.messages,
-                {
-                    role: 'user',
-                    content: buildAssessmentRetrievalContext(
-                        evidence,
-                        draft.citations ?? [],
-                        {
-                            query: projected.request.search?.query,
-                            requested: draft.retrieval?.requested,
-                            used: draft.retrieval?.used,
-                            ...(draft.toolExecution?.toolName === 'web_search'
-                                ? {
-                                      toolExecution: {
-                                          status: draft.toolExecution.status,
-                                      },
-                                  }
-                                : {}),
-                        }
-                    ),
-                },
-                { role: 'assistant', content: draft.text },
-                { role: 'system', content: assessPrompt.prompt },
-            ],
             maxOutputTokens: DEFAULT_WORKFLOW_ASSESSMENT_MAX_OUTPUT_TOKENS,
             reasoningEffort: 'low',
             verbosity: 'low',
@@ -4938,6 +4984,26 @@ export const runBoundedReviewWorkflow = async (
     const plannerStepResult = plan?.plannerStepResult;
     const contextStepResult = evidence.results.at(0);
     const discordAttachmentReadMetadata = getDiscordAttachmentReadMetadata();
+    const commonResultFields = {
+        ...(plannerStepResult === undefined ? {} : { plannerStepResult }),
+        ...(continuation === undefined
+            ? {}
+            : { planContinuation: continuation }),
+        ...(contextStepResult === undefined ? {} : { contextStepResult }),
+        ...(evidence.results.length === 0
+            ? {}
+            : { contextStepResults: [...evidence.results] }),
+        ...(responseModelInputAttachmentDispositions === undefined ||
+        responseModelInputAttachmentDispositions.length === 0
+            ? {}
+            : {
+                  modelInputAttachmentDispositions:
+                      responseModelInputAttachmentDispositions,
+              }),
+        ...(discordAttachmentReadMetadata.length === 0
+            ? {}
+            : { discordAttachmentReadMetadata }),
+    };
     if (terminalAction !== undefined) {
         return {
             outcome: 'terminal_action',
@@ -4946,24 +5012,7 @@ export const runBoundedReviewWorkflow = async (
             ...(modelDebugCaptures.length > 0 && {
                 modelDebugCaptures: [...modelDebugCaptures],
             }),
-            ...(plannerStepResult === undefined ? {} : { plannerStepResult }),
-            ...(continuation === undefined
-                ? {}
-                : { planContinuation: continuation }),
-            ...(contextStepResult === undefined ? {} : { contextStepResult }),
-            ...(evidence.results.length === 0
-                ? {}
-                : { contextStepResults: [...evidence.results] }),
-            ...(responseModelInputAttachmentDispositions === undefined ||
-            responseModelInputAttachmentDispositions.length === 0
-                ? {}
-                : {
-                      modelInputAttachmentDispositions:
-                          responseModelInputAttachmentDispositions,
-                  }),
-            ...(discordAttachmentReadMetadata.length === 0
-                ? {}
-                : { discordAttachmentReadMetadata }),
+            ...commonResultFields,
         };
     }
     if (generationResult === undefined) {
@@ -4976,24 +5025,7 @@ export const runBoundedReviewWorkflow = async (
             ...(presentationMetadata === undefined
                 ? {}
                 : { presentation: presentationMetadata }),
-            ...(plannerStepResult === undefined ? {} : { plannerStepResult }),
-            ...(continuation === undefined
-                ? {}
-                : { planContinuation: continuation }),
-            ...(contextStepResult === undefined ? {} : { contextStepResult }),
-            ...(evidence.results.length === 0
-                ? {}
-                : { contextStepResults: [...evidence.results] }),
-            ...(responseModelInputAttachmentDispositions === undefined ||
-            responseModelInputAttachmentDispositions.length === 0
-                ? {}
-                : {
-                      modelInputAttachmentDispositions:
-                          responseModelInputAttachmentDispositions,
-                  }),
-            ...(discordAttachmentReadMetadata.length === 0
-                ? {}
-                : { discordAttachmentReadMetadata }),
+            ...commonResultFields,
         };
     }
     const selectedCandidateId = semanticExecutionSteps
@@ -5025,24 +5057,7 @@ export const runBoundedReviewWorkflow = async (
         ...(presentationMetadata === undefined
             ? {}
             : { presentation: presentationMetadata }),
-        ...(plannerStepResult === undefined ? {} : { plannerStepResult }),
-        ...(continuation === undefined
-            ? {}
-            : { planContinuation: continuation }),
-        ...(contextStepResult === undefined ? {} : { contextStepResult }),
-        ...(evidence.results.length === 0
-            ? {}
-            : { contextStepResults: [...evidence.results] }),
-        ...(responseModelInputAttachmentDispositions === undefined ||
-        responseModelInputAttachmentDispositions.length === 0
-            ? {}
-            : {
-                  modelInputAttachmentDispositions:
-                      responseModelInputAttachmentDispositions,
-              }),
-        ...(discordAttachmentReadMetadata.length === 0
-            ? {}
-            : { discordAttachmentReadMetadata }),
+        ...commonResultFields,
     };
 };
 

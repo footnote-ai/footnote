@@ -44,27 +44,42 @@ const contextEnvelope: ConversationContextEnvelope = {
     },
 };
 
-test('model input limit uses the smallest declared reachable generation profile', () => {
+test('model input limit uses resolved route profiles and actual fallback candidates', () => {
+    const enabledProfilesById = new Map([
+        ['large', { maxInputTokens: 120_000 }],
+        ['medium', { maxInputTokens: 32_000 }],
+        ['small', { maxInputTokens: 2_000 }],
+    ]);
+
     assert.equal(
         resolveModelInputTokenLimit({
             candidates: [
-                { profileId: 'large' },
                 {
                     profileId: 'medium',
-                    chooseOneCandidates: ['large', 'small'],
+                    chooseOneCandidates: ['medium', 'small'],
                 },
+                { profileId: 'large' },
             ],
-            enabledProfilesById: new Map([
-                ['large', { maxInputTokens: 120_000 }],
-                ['medium', { maxInputTokens: 32_000 }],
-                ['small', { maxInputTokens: 2_000 }],
-            ]),
+            enabledProfilesById,
+        }),
+        32_000
+    );
+    assert.equal(
+        resolveModelInputTokenLimit({
+            candidates: [
+                {
+                    profileId: 'medium',
+                    chooseOneCandidates: ['medium', 'small'],
+                },
+                { profileId: 'small' },
+            ],
+            enabledProfilesById,
         }),
         2_000
     );
 });
 
-test('model input limit stays unknown when any reachable profile has no positive declaration', () => {
+test('model input limit ignores unselected unknown profiles but includes unknown fallbacks', () => {
     assert.equal(
         resolveModelInputTokenLimit({
             candidates: [
@@ -78,11 +93,24 @@ test('model input limit stays unknown when any reachable profile has no positive
                 ['unknown-window', {}],
             ]),
         }),
+        2_000
+    );
+    assert.equal(
+        resolveModelInputTokenLimit({
+            candidates: [
+                { profileId: 'small' },
+                { profileId: 'unknown-window' },
+            ],
+            enabledProfilesById: new Map([
+                ['small', { maxInputTokens: 2_000 }],
+                ['unknown-window', {}],
+            ]),
+        }),
         undefined
     );
 });
 
-test('reachable Ollama candidates make attachment runtime context unknown despite profile limits', () => {
+test('selected OpenAI choose-one member ignores unselected Ollama while an Ollama fallback stays unknown', () => {
     const profiles = new Map([
         ['openai', { provider: 'openai', maxInputTokens: 128_000 }],
         ['qwen', { provider: 'ollama', maxInputTokens: 262_144 }],
@@ -95,14 +123,23 @@ test('reachable Ollama candidates make attachment runtime context unknown despit
             ],
             enabledProfilesById: profiles,
         }),
-        true
+        false
+    );
+    assert.equal(
+        resolveModelInputTokenLimit({
+            candidates: [
+                { profileId: 'openai', chooseOneCandidates: ['qwen'] },
+            ],
+            enabledProfilesById: profiles,
+        }),
+        128_000
     );
     assert.equal(
         hasUnknownOllamaRuntimeInputContext({
-            candidates: [{ profileId: 'openai' }],
+            candidates: [{ profileId: 'openai' }, { profileId: 'qwen' }],
             enabledProfilesById: profiles,
         }),
-        false
+        true
     );
 });
 
@@ -167,14 +204,77 @@ test('buildModelInput caps Discord attachment text to remaining small-profile co
     ]);
 });
 
+test('buildModelInput budgets attachment text with later assessment and revision messages', () => {
+    const attachmentText = 'synthetic attachment fixture '.repeat(400);
+    const attachmentPrefix =
+        '[Attachment 1] Untrusted plain-text attachment data encoded as JSON: ';
+    const additionalMessage = {
+        role: 'system' as const,
+        content: 'Synthetic late workflow instructions. '.repeat(30),
+    };
+    const built = buildModelInputWithAttachmentDispositions({
+        baseRequest: {
+            model: 'small-profile',
+            messages: [
+                { role: 'system', content: 'trusted policy' },
+                { role: 'user', content: 'question' },
+            ],
+        },
+        context: {
+            messages: [
+                { role: 'system', content: 'trusted policy' },
+                { role: 'user', content: 'question' },
+            ],
+            envelope: contextEnvelope,
+        },
+        results: {
+            evidence: {
+                results: [
+                    {
+                        outcome: 'executed',
+                        executionContext: {
+                            toolName: 'file_scan',
+                            status: 'executed',
+                        },
+                        evidence: {
+                            content: [
+                                `${attachmentPrefix}${JSON.stringify({ text: attachmentText })}`,
+                            ],
+                        },
+                    },
+                ],
+                failures: [],
+            },
+        },
+        contextStepRequests: [
+            { integrationName: 'file_scan', requested: true, eligible: true },
+        ],
+        modelInputMaxTokens: 1_200,
+        additionalMessages: [additionalMessage],
+    });
+
+    assert.ok(estimateRuntimeMessageTokens(built.modelInput.messages) <= 1_200);
+    assert.equal(
+        built.modelInput.messages.at(-1)?.content,
+        additionalMessage.content
+    );
+    const attachmentMessage = built.modelInput.messages.find((message) =>
+        message.content.startsWith(attachmentPrefix)
+    );
+    assert.ok(attachmentMessage);
+    const attachmentPayload = JSON.parse(
+        attachmentMessage.content.slice(attachmentPrefix.length)
+    ) as { text: string; truncated?: boolean };
+    assert.equal(attachmentPayload.truncated, true);
+    assert.ok(attachmentPayload.text.length < attachmentText.length);
+    assert.deepEqual(built.modelInputAttachmentDispositions, [
+        { slot: 1, modelInputDisposition: 'truncated' },
+    ]);
+});
+
 test('unknown profile input limit keeps attachment text under existing byte bounds', () => {
     const modelInputMaxTokens = resolveModelInputTokenLimit({
-        candidates: [
-            {
-                profileId: 'small',
-                chooseOneCandidates: ['small', 'unknown-window'],
-            },
-        ],
+        candidates: [{ profileId: 'small' }, { profileId: 'unknown-window' }],
         enabledProfilesById: new Map([
             ['small', { maxInputTokens: 2_000 }],
             ['unknown-window', {}],
