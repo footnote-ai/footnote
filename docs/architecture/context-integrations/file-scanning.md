@@ -73,6 +73,12 @@ share the combined byte budget, so a response is cancelled when the aggregate
 would exceed it. The configured timeout is one reader-call deadline across all
 selected files; workflow cancellation can end the read sooner.
 
+When every generation profile reachable by the current route declares a
+positive `maxInputTokens`, model-input assembly also limits attachment text to
+the estimated prompt capacity left after the other messages. If any reachable
+profile has no declared input limit, the existing attachment byte limits remain
+the only attachment-text cap.
+
 ## Execution model
 
 `file_scan` is emitted through planner application when chat attachments are

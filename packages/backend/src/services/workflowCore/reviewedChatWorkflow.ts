@@ -201,6 +201,8 @@ export type RunBoundedReviewWorkflowInput = {
     contextEnvelope: ConversationContextEnvelope;
     /** Explicit user-saved context from the backend account resolver, never request body identity. */
     advisoryUserMemories?: readonly string[];
+    /** Runtime-only minimum context window across reachable generation profiles. */
+    modelInputMaxTokens?: number;
     generationStartedAtMs: number;
     workflowConfig: ReviewWorkflowRuntimeConfig;
     workflowPolicy: WorkflowRunPolicy;
@@ -1379,6 +1381,7 @@ export const runBoundedReviewWorkflow = async (
                 continuation?.contextStepRequests
             ),
             advisoryUserMemories: input.advisoryUserMemories,
+            modelInputMaxTokens: input.modelInputMaxTokens,
             openAiNativeSearchFromHintsEnabled:
                 input.openAiNativeSearchFromHintsEnabled,
         });

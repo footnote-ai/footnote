@@ -7,6 +7,7 @@
  * @footnote-ethics: high - This workflow owns the AI response and provenance metadata users rely on.
  */
 import { applyPromptCaching } from './workflowEngine/promptCaching.js';
+import { resolveModelInputTokenLimit } from './workflowEngine/modelInput.js';
 import {
     realtimeWorkflowScope,
     storeRealtimeWorkflowMetadata,
@@ -1769,6 +1770,10 @@ export const createChatService = ({
                     planContinuationBuilder,
                     contextEnvelope,
                     advisoryUserMemories,
+                    modelInputMaxTokens: resolveModelInputTokenLimit({
+                        candidates: generateProfileCandidates,
+                        enabledProfilesById,
+                    }),
                     contextStepRequests:
                         effectiveContextStepRequests.length > 0
                             ? effectiveContextStepRequests

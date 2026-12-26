@@ -22,6 +22,7 @@ import {
 } from './contextManifest.js';
 import { selectFollowUpSearchHint } from './contextStepHelpers.js';
 import { buildPlannerPayload } from '../chatOrchestrator/plannerPayload.js';
+import { estimateRuntimeMessageTokens } from './tokenBudget.js';
 
 type ModelInput = GenerationRequest;
 
@@ -56,7 +57,102 @@ type BuildModelInputParams = {
     };
     contextStepRequests: readonly ContextStepRequest[];
     advisoryUserMemories?: readonly string[];
+    modelInputMaxTokens?: number;
     openAiNativeSearchFromHintsEnabled?: boolean;
+};
+
+type DiscordAttachmentTextEvidence = {
+    prefix: string;
+    text: string;
+};
+
+type ProjectedResultMessage = {
+    message: RuntimeMessage;
+    discordAttachmentText?: DiscordAttachmentTextEvidence;
+};
+
+const DISCORD_ATTACHMENT_TEXT_MARKER =
+    '] Untrusted plain-text attachment data encoded as JSON: ';
+
+const readDiscordAttachmentTextEvidence = (
+    content: string
+): DiscordAttachmentTextEvidence | undefined => {
+    const attachmentPrefix = '[Attachment ';
+    if (!content.startsWith(attachmentPrefix)) return undefined;
+
+    const markerIndex = content.indexOf(
+        DISCORD_ATTACHMENT_TEXT_MARKER,
+        attachmentPrefix.length
+    );
+    if (markerIndex < 0) return undefined;
+    const attachmentNumber = content.slice(
+        attachmentPrefix.length,
+        markerIndex
+    );
+    if (!/^\d+$/.test(attachmentNumber)) return undefined;
+
+    const prefix = content.slice(
+        0,
+        markerIndex + DISCORD_ATTACHMENT_TEXT_MARKER.length
+    );
+    try {
+        const parsed: unknown = JSON.parse(content.slice(prefix.length));
+        if (
+            typeof parsed === 'object' &&
+            parsed !== null &&
+            'text' in parsed &&
+            typeof parsed.text === 'string'
+        ) {
+            return { prefix, text: parsed.text };
+        }
+    } catch {
+        return undefined;
+    }
+    return undefined;
+};
+
+type ModelInputRouteCandidate = {
+    profileId: string;
+    chooseOneCandidates?: readonly string[];
+};
+
+/**
+ * Resolves a safe prompt-input ceiling across every profile reachable from a
+ * generation route. Unknown limits disable this extra cap and leave existing
+ * integration-specific byte limits in force.
+ */
+export const resolveModelInputTokenLimit = (input: {
+    candidates: readonly ModelInputRouteCandidate[];
+    enabledProfilesById: ReadonlyMap<
+        string,
+        { maxInputTokens?: number } | undefined
+    >;
+}): number | undefined => {
+    const profileIds = new Set<string>();
+    for (const candidate of input.candidates) {
+        profileIds.add(candidate.profileId);
+        candidate.chooseOneCandidates?.forEach((profileId) =>
+            profileIds.add(profileId)
+        );
+    }
+
+    if (profileIds.size === 0) return undefined;
+
+    let minimum = Number.POSITIVE_INFINITY;
+    for (const profileId of profileIds) {
+        const maxInputTokens =
+            input.enabledProfilesById.get(profileId)?.maxInputTokens;
+        if (
+            maxInputTokens === undefined ||
+            !Number.isSafeInteger(maxInputTokens) ||
+            maxInputTokens < 1
+        ) {
+            return undefined;
+        }
+        minimum = Math.min(minimum, maxInputTokens);
+    }
+
+    return Number.isFinite(minimum) ? minimum : undefined;
 };
 
 const insertManifest = (
@@ -82,7 +178,7 @@ const stringValues = (value: unknown): string[] =>
 
 const buildResultMessages = (
     results: ModelInputEvidence['results']
-): RuntimeMessage[] =>
+): ProjectedResultMessage[] =>
     results.flatMap((result) => {
         if (result.outcome !== 'executed' && result.outcome !== 'failed') {
             return [];
@@ -90,23 +186,107 @@ const buildResultMessages = (
         const instructions = stringValues(result.trustedInstructions)
             .map((content) => content.trim())
             .filter((content) => content.length > 0)
-            .map((content): RuntimeMessage => ({
-                role: 'system',
-                content,
+            .map((content): ProjectedResultMessage => ({
+                message: { role: 'system', content },
             }));
         const evidence =
             result.outcome === 'executed'
                 ? stringValues(result.evidence?.content)
                       .map((content) => content.trim())
                       .filter((content) => content.length > 0)
-                      .map((content): RuntimeMessage => ({
+                      .map((content): ProjectedResultMessage => {
                           // Evidence never inherits a role from an integration.
-                          role: 'user',
-                          content,
-                      }))
+                          const message: RuntimeMessage = {
+                              role: 'user',
+                              content,
+                          };
+                          const discordAttachmentText =
+                              result.executionContext.toolName === 'file_scan'
+                                  ? readDiscordAttachmentTextEvidence(content)
+                                  : undefined;
+                          return {
+                              message,
+                              ...(discordAttachmentText === undefined
+                                  ? {}
+                                  : { discordAttachmentText }),
+                          };
+                      })
                 : [];
         return [...instructions, ...evidence];
     });
+
+const buildBudgetedResultMessages = (input: {
+    results: readonly ProjectedResultMessage[];
+    fixedMessages: readonly RuntimeMessage[];
+    maxInputTokens?: number;
+}): RuntimeMessage[] => {
+    if (
+        input.maxInputTokens === undefined ||
+        !Number.isSafeInteger(input.maxInputTokens) ||
+        input.maxInputTokens < 1
+    ) {
+        return input.results.map(({ message }) => message);
+    }
+
+    const includedAttachmentMessages: RuntimeMessage[] = [];
+    const includedResultMessages: RuntimeMessage[] = [];
+    for (const projected of input.results) {
+        const attachment = projected.discordAttachmentText;
+        if (attachment === undefined) {
+            includedResultMessages.push(projected.message);
+            continue;
+        }
+
+        const includedMessages = [
+            ...input.fixedMessages,
+            ...includedAttachmentMessages,
+        ];
+        if (
+            estimateRuntimeMessageTokens([
+                ...includedMessages,
+                projected.message,
+            ]) <= input.maxInputTokens
+        ) {
+            includedAttachmentMessages.push(projected.message);
+            includedResultMessages.push(projected.message);
+            continue;
+        }
+
+        const codePoints = Array.from(attachment.text);
+        let lowerBound = 0;
+        let upperBound = codePoints.length;
+        let truncatedMessage: RuntimeMessage | undefined;
+        while (lowerBound <= upperBound) {
+            const midpoint = Math.floor((lowerBound + upperBound) / 2);
+            const candidate: RuntimeMessage = {
+                role: 'user',
+                content:
+                    attachment.prefix +
+                    JSON.stringify({
+                        text: codePoints.slice(0, midpoint).join(''),
+                        truncated: true,
+                    }),
+            };
+            if (
+                estimateRuntimeMessageTokens([
+                    ...includedMessages,
+                    candidate,
+                ]) <= input.maxInputTokens
+            ) {
+                truncatedMessage = candidate;
+                lowerBound = midpoint + 1;
+            } else {
+                upperBound = midpoint - 1;
+            }
+        }
+
+        if (truncatedMessage !== undefined) {
+            includedAttachmentMessages.push(truncatedMessage);
+            includedResultMessages.push(truncatedMessage);
+        }
+    }
+    return includedResultMessages;
+};
 
 const buildPlanMessage = (
     plan: ModelInputPlan | undefined
@@ -162,14 +342,32 @@ export const buildModelInput = (input: BuildModelInputParams): ModelInput => {
             selectedFollowUpSearchHint !== undefined,
         webSearchAvailable: input.baseRequest.capabilities?.canUseSearch,
     });
+    const baseMessages = insertManifest(
+        input.context.messages,
+        renderGenerationContextManifest(manifest)
+    );
+    const projectedResultMessages = buildResultMessages(evidenceResults);
+    const memoryMessages = buildAdvisoryUserMemoryMessages(
+        input.advisoryUserMemories ?? []
+    );
     const planMessage = buildPlanMessage(input.results.plan);
+    const fixedMessages = [
+        ...baseMessages,
+        ...projectedResultMessages
+            .filter((result) => result.discordAttachmentText === undefined)
+            .map(({ message }) => message),
+        ...memoryMessages,
+        ...(planMessage === undefined ? [] : [planMessage]),
+    ];
+    const resultMessages = buildBudgetedResultMessages({
+        results: projectedResultMessages,
+        fixedMessages,
+        maxInputTokens: input.modelInputMaxTokens,
+    });
     const messages = [
-        ...insertManifest(
-            input.context.messages,
-            renderGenerationContextManifest(manifest)
-        ),
-        ...buildResultMessages(evidenceResults),
-        ...buildAdvisoryUserMemoryMessages(input.advisoryUserMemories ?? []),
+        ...baseMessages,
+        ...resultMessages,
+        ...memoryMessages,
         ...(planMessage === undefined ? [] : [planMessage]),
     ];
     return {
