@@ -77,20 +77,6 @@ test('trace page makes partial provenance explicit', async () => {
     );
 });
 
-test('trace page exposes only projected attachment activity and marks unavailable records', async () => {
-    const source = await readFile(tracePagePath, 'utf8');
-
-    assert.match(source, /AttachmentActivityDisclosure/u);
-    assert.match(
-        source,
-        /activity=\{sanitizedTraceData\.attachmentActivity\}/u
-    );
-    assert.match(
-        source,
-        /unavailableFields\.includes\(\s*'attachmentActivity'/u
-    );
-});
-
 test('trace summary shows included user memory separately from sources', async () => {
     const source = await readFile(tracePagePath, 'utf8');
 

@@ -10,9 +10,6 @@ import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { Turnstile } from '@marsidev/react-turnstile';
 import MarkdownResponse from './MarkdownResponse';
 import CanonicalResponseFootnote from './CanonicalResponseFootnote';
-import AttachmentActivityDisclosure, {
-    getGenerationProviderDisclosure,
-} from './AttachmentActivityDisclosure';
 import type { ResponseMetadata } from '@footnote/contracts/policy';
 import type { ChatConversationMessage } from '@footnote/contracts/web';
 import { loadRuntimeConfig } from '../config';
@@ -794,12 +791,6 @@ const Chat = ({
                                     markdown={turn.assistantMessage}
                                 />
                             </article>
-                            <AttachmentActivityDisclosure
-                                activity={turn.metadata?.attachmentActivity}
-                                generationProviders={getGenerationProviderDisclosure(
-                                    turn.metadata
-                                )}
-                            />
                             <CanonicalResponseFootnote
                                 metadata={turn.metadata}
                                 artifacts={{
