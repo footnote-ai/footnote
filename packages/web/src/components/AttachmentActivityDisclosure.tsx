@@ -11,9 +11,14 @@ import type {
     ResponseMetadata,
 } from '@footnote/contracts/policy';
 
+export type GenerationProviderDisclosure = {
+    requested: readonly string[];
+    observed: readonly string[];
+};
+
 export type AttachmentActivityDisclosureProps = {
     activity?: readonly AttachmentActivity[];
-    generationProviders?: readonly string[];
+    generationProviders?: GenerationProviderDisclosure;
     unavailable?: boolean;
 };
 
@@ -85,23 +90,41 @@ const summarizeOutcomes = (activity: readonly AttachmentActivity[]): string => {
     return `Attachment activity · ${parts.join(' · ')}`;
 };
 
-export const getGenerationProviders = (
-    metadata: Pick<ResponseMetadata, 'execution'> | null | undefined
-): string[] => {
-    const providers = new Set<string>();
+export const getGenerationProviderDisclosure = (
+    metadata:
+        Pick<ResponseMetadata, 'execution' | 'workflow'> | null | undefined
+): GenerationProviderDisclosure => {
+    const requestedProviders = new Set<string>();
+    const observedProviders = new Set<string>();
     const addProvider = (provider: string | undefined): void => {
         const normalized = provider?.trim();
-        if (normalized) providers.add(normalized);
+        if (normalized) requestedProviders.add(normalized);
     };
 
-    for (const event of metadata?.execution ?? []) {
-        if (event.kind !== 'generation') continue;
-        addProvider(event.provider);
-        addProvider(event.upstreamAttribution?.inferenceProvider);
+    if (metadata?.execution !== undefined) {
+        for (const event of metadata.execution) {
+            if (event.kind !== 'generation') continue;
+            addProvider(event.provider);
+            const observedProvider =
+                event.upstreamAttribution?.inferenceProvider?.trim();
+            if (observedProvider) observedProviders.add(observedProvider);
+        }
+    } else {
+        for (const step of metadata?.workflow?.steps ?? []) {
+            for (const attempt of step.attempts ?? []) {
+                addProvider(attempt.requestedProvider);
+                const observedProvider = attempt.actualProvider?.trim();
+                if (observedProvider) observedProviders.add(observedProvider);
+            }
+        }
     }
-    return Array.from(providers).sort((left, right) =>
-        left.localeCompare(right)
-    );
+
+    const sortProviders = (providers: ReadonlySet<string>): string[] =>
+        Array.from(providers).sort((left, right) => left.localeCompare(right));
+    return {
+        requested: sortProviders(requestedProviders),
+        observed: sortProviders(observedProviders),
+    };
 };
 
 const formatDisposition = (item: AttachmentActivity): string | undefined => {
@@ -124,7 +147,7 @@ const formatByteLength = (byteLength: number): string =>
 
 const AttachmentActivityDisclosure = ({
     activity,
-    generationProviders = [],
+    generationProviders = { requested: [], observed: [] },
     unavailable = false,
 }: AttachmentActivityDisclosureProps): JSX.Element | null => {
     if (!activity || activity.length === 0) {
@@ -145,9 +168,16 @@ const AttachmentActivityDisclosure = ({
             <p className="attachment-activity__provider">
                 <strong>
                     Generation providers recorded for this response:
-                </strong>{' '}
-                {generationProviders.length > 0
-                    ? generationProviders.join(', ')
+                </strong>
+                <br />
+                Requested:{' '}
+                {generationProviders.requested.length > 0
+                    ? generationProviders.requested.join(', ')
+                    : 'Unknown (not recorded)'}
+                <br />
+                Observed:{' '}
+                {generationProviders.observed.length > 0
+                    ? generationProviders.observed.join(', ')
                     : 'Unknown (not recorded)'}
             </p>
             <p className="trace-details__copy">

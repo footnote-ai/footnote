@@ -11,9 +11,41 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
+import type { WorkflowRecord } from '@footnote/contracts/policy';
 import AttachmentActivityDisclosure, {
-    getGenerationProviders,
+    getGenerationProviderDisclosure,
 } from './AttachmentActivityDisclosure';
+
+const workflowWithProviderAttempt = {
+    workflowId: 'workflow-1',
+    workflowName: 'Attachment disclosure test',
+    status: 'completed',
+    terminationReason: 'goal_satisfied',
+    stepCount: 1,
+    maxSteps: 1,
+    steps: [
+        {
+            stepId: 'generate-1',
+            attempt: 1,
+            stepKind: 'generate',
+            startedAt: '2026-12-26T00:00:00.000Z',
+            finishedAt: '2026-12-26T00:00:01.000Z',
+            durationMs: 1000,
+            outcome: { status: 'executed', summary: 'Generated.' },
+            attempts: [
+                {
+                    attempt: 1,
+                    status: 'succeeded',
+                    startedAt: '2026-12-26T00:00:00.000Z',
+                    finishedAt: '2026-12-26T00:00:01.000Z',
+                    durationMs: 1000,
+                    requestedProvider: 'requested-provider',
+                    actualProvider: 'observed-provider',
+                },
+            ],
+        },
+    ],
+} satisfies WorkflowRecord;
 
 test('chat places attachment activity beside the completed answer', async () => {
     const chatSource = await readFile(
@@ -98,7 +130,7 @@ test('renders per-attachment outcomes, normalized facts, and model-input disposi
                     reason: 'combined_limit',
                 },
             ]}
-            generationProviders={getGenerationProviders({
+            generationProviders={getGenerationProviderDisclosure({
                 execution: [
                     {
                         kind: 'generation',
@@ -141,7 +173,8 @@ test('renders per-attachment outcomes, normalized facts, and model-input disposi
         'Text omitted from model input',
         'Not applicable',
         'Unknown',
-        'provider-a, provider-b',
+        'Requested: provider-a',
+        'Observed: provider-b',
         'does not establish what the model read or relied on',
         'does not identify which attachments, if any, were sent to a provider',
     ]) {
@@ -161,10 +194,38 @@ test('labels unavailable provider metadata as unknown', () => {
         />
     );
 
-    assert.match(
-        markup,
-        /Generation providers recorded for this response:<\/strong> Unknown \(not recorded\)/u
+    assert.match(markup, /Requested: Unknown \(not recorded\)/u);
+    assert.match(markup, /Observed: Unknown \(not recorded\)/u);
+});
+
+test('falls back to distinct workflow requested and observed providers only when execution is absent', () => {
+    assert.deepEqual(
+        getGenerationProviderDisclosure({
+            workflow: workflowWithProviderAttempt,
+        }),
+        {
+            requested: ['requested-provider'],
+            observed: ['observed-provider'],
+        }
     );
+    assert.deepEqual(
+        getGenerationProviderDisclosure({
+            execution: [],
+            workflow: workflowWithProviderAttempt,
+        }),
+        { requested: [], observed: [] }
+    );
+
+    const markup = renderToStaticMarkup(
+        <AttachmentActivityDisclosure
+            activity={[{ slot: 1, outcome: 'text_read' }]}
+            generationProviders={getGenerationProviderDisclosure({
+                workflow: workflowWithProviderAttempt,
+            })}
+        />
+    );
+    assert.match(markup, /Requested: requested-provider/u);
+    assert.match(markup, /Observed: observed-provider/u);
 });
 
 test('shows an explicit unavailable state when trace projection omits activity', () => {

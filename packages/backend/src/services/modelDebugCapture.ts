@@ -41,6 +41,8 @@ const COMMON_TOKEN =
 const JWT = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/gu;
 const DISCORD_TEXT_ATTACHMENT_EVIDENCE_MARKER =
     'Untrusted plain-text attachment data encoded as JSON:';
+const DISCORD_ATTACHMENT_DERIVED_INPUT_PLACEHOLDER =
+    '[Discord attachment-derived model input omitted from debug capture.]';
 
 const redactDiscordTextAttachmentEvidence = (
     messages: GenerationRequest['messages']
@@ -70,6 +72,7 @@ type CaptureSession = {
     runId: string;
     records: ModelDebugCaptureRecord[];
     omittedInvocationCount: number;
+    attachmentContextObserved?: boolean;
     omittedIdentity?: Omit<AttemptIdentity, 'nextInvocation'> & {
         invocation: number;
     };
@@ -173,8 +176,17 @@ export const createModelDebugCapturingRuntime = (
         const captureMessages = redactDiscordTextAttachmentEvidence(
             request.messages
         );
+        if (captureMessages.redacted) {
+            session.attachmentContextObserved = true;
+        }
+        const attachmentContextObserved =
+            session.attachmentContextObserved === true;
         const input = boundAndRedactDebugText(
-            JSON.stringify(captureMessages.messages)
+            captureMessages.redacted
+                ? JSON.stringify(captureMessages.messages)
+                : attachmentContextObserved
+                  ? DISCORD_ATTACHMENT_DERIVED_INPUT_PLACEHOLDER
+                  : JSON.stringify(request.messages)
         );
         const record: ModelDebugCaptureRecord = {
             runId: session.runId,
@@ -183,20 +195,21 @@ export const createModelDebugCapturingRuntime = (
             invocation,
             inputText: input.text,
             inputTruncated: input.truncated,
-            inputRedacted: input.redacted || captureMessages.redacted,
+            inputRedacted: input.redacted || attachmentContextObserved,
         };
         session.records.push(record);
 
         try {
             const result = await runtime.generate(request);
             const output = boundAndRedactDebugText(
-                captureMessages.redacted
+                attachmentContextObserved
                     ? '[Discord attachment context was supplied; model output omitted from debug capture.]'
                     : result.text
             );
             record.outputText = output.text;
             record.outputTruncated = output.truncated;
-            record.outputRedacted = output.redacted || captureMessages.redacted;
+            record.outputRedacted =
+                output.redacted || attachmentContextObserved;
             return result;
         } catch (error) {
             record.outputUnavailable = true;

@@ -30,7 +30,7 @@ import MarkdownResponse from '@components/MarkdownResponse';
 import ResponseCarousel from '@components/ResponseCarousel';
 import TraceWorkflowDetails from '@components/TraceWorkflowDetails';
 import AttachmentActivityDisclosure, {
-    getGenerationProviders,
+    getGenerationProviderDisclosure,
 } from '@components/AttachmentActivityDisclosure';
 import { api, isApiClientError } from '../utils/api';
 import { createScopedLogger } from '../utils/logger';
@@ -582,7 +582,7 @@ const TracePage = (): JSX.Element => {
                         </article>
                         <AttachmentActivityDisclosure
                             activity={traceData.attachmentActivity}
-                            generationProviders={getGenerationProviders(
+                            generationProviders={getGenerationProviderDisclosure(
                                 traceData
                             )}
                             unavailable={traceData.displayIntegrity?.unavailableFields.includes(
@@ -863,7 +863,7 @@ const TracePage = (): JSX.Element => {
 
             <AttachmentActivityDisclosure
                 activity={sanitizedTraceData.attachmentActivity}
-                generationProviders={getGenerationProviders(traceData)}
+                generationProviders={getGenerationProviderDisclosure(traceData)}
                 unavailable={sanitizedTraceData.displayIntegrity.unavailableFields.includes(
                     'attachmentActivity'
                 )}

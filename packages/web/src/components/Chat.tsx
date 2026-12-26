@@ -11,7 +11,7 @@ import { Turnstile } from '@marsidev/react-turnstile';
 import MarkdownResponse from './MarkdownResponse';
 import CanonicalResponseFootnote from './CanonicalResponseFootnote';
 import AttachmentActivityDisclosure, {
-    getGenerationProviders,
+    getGenerationProviderDisclosure,
 } from './AttachmentActivityDisclosure';
 import type { ResponseMetadata } from '@footnote/contracts/policy';
 import type { ChatConversationMessage } from '@footnote/contracts/web';
@@ -796,7 +796,7 @@ const Chat = ({
                             </article>
                             <AttachmentActivityDisclosure
                                 activity={turn.metadata?.attachmentActivity}
-                                generationProviders={getGenerationProviders(
+                                generationProviders={getGenerationProviderDisclosure(
                                     turn.metadata
                                 )}
                             />
