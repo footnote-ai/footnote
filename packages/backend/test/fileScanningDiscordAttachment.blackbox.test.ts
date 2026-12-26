@@ -121,6 +121,7 @@ test('mixed Discord image and text evidence reaches the model with the expected 
     const executor = createFileScanningContextStepExecutor({
         logger: { warn: () => undefined },
         discordTextAttachmentLimits: limits,
+        discordAttachmentReadAuthorization: 'trusted-service',
         imageDescriptionTaskService: {
             runImageDescriptionTask: async () => {
                 imageCalls += 1;
@@ -226,7 +227,7 @@ test('mixed Discord image and text evidence reaches the model with the expected 
                 )
         );
         assert.equal(records.length, 1);
-        assert.ok(records[0]?.inputText.includes(attachmentText));
+        assert.equal(records[0]?.inputText.includes(attachmentText), false);
     } finally {
         if (previousDebugSetting === undefined) {
             delete process.env.FOOTNOTE_DEBUG_CAPTURE_MODEL_IO;
@@ -250,6 +251,7 @@ test('partial reads preserve per-file failures and still produce usable model in
     const executor = createFileScanningContextStepExecutor({
         logger: { warn: () => undefined },
         discordTextAttachmentLimits: limits,
+        discordAttachmentReadAuthorization: 'trusted-service',
         textAttachmentFetcher: async (input) => {
             fetchCalls += 1;
             const url = String(input);
@@ -362,6 +364,7 @@ test('timed-out reads abort the stub request and oversized response bodies are c
             },
         ],
         {
+            authorization: 'trusted-service',
             limits: { ...limits, timeoutMs: 10 },
             fetcher: (_input, init) => {
                 const signal = init?.signal;
@@ -402,6 +405,7 @@ test('timed-out reads abort the stub request and oversized response bodies are c
             },
         ],
         {
+            authorization: 'trusted-service',
             limits: { ...limits, maxFileBytes: 4 },
             fetcher: async () => oversizedResponse,
         }
