@@ -18,9 +18,12 @@ It does not grant terminal authority or policy authority.
 
 ## Discord text attachments
 
-Text reads run only when the parsed surface is Discord and the backend has
-authenticated the caller as a trusted service. The surface value alone does
-not authorize a CDN read. This authority is derived by the backend and stays
+Text reads run only when the parsed surface is Discord, the backend has
+authenticated the caller as a trusted service, and the adapter reports an
+explicit invocation trigger (`submit` for a slash command or `invoked` for an
+explicit mention or reply to Footnote). Direct, alias-candidate, and catchup
+triggers do not authorize text reads. The surface value alone does not
+authorize a CDN read. This authority is derived by the backend and stays
 outside the request body and serialized workflow state. The backend fetches
 HTTPS URLs from `cdn.discordapp.com` or `media.discordapp.net`; redirects are
 rejected. Files must use a supported text extension or text MIME type, decode
@@ -33,8 +36,16 @@ Attachment contents are JSON-encoded as untrusted advisory evidence for the
 normal chat model input. They are not appended to `latestUserInput`, and raw
 Discord text is excluded from persisted workflow artifacts. The configured chat
 model provider may receive this evidence. The existing opt-in
-`FOOTNOTE_DEBUG_CAPTURE_MODEL_IO=true` can persist serialized model messages,
-including attachment text, bounded/redacted to 16,384 code units.
+`FOOTNOTE_DEBUG_CAPTURE_MODEL_IO=true` can persist other serialized model
+messages, bounded/redacted to 16,384 code units. File-scan attachment evidence
+is replaced with a content-free marker in captured inputs, and captured output
+is omitted for attempts that received attachment text.
+
+Discord attachment citations use content-free internal references of the form
+`urn:footnote:attachment:discord:<slot>`, where `slot` is the attachment's
+1-based position in the request. They omit CDN URLs, signed query strings,
+filenames, and Discord attachment IDs, and are displayed as text rather than
+external links.
 
 Operators can tune four resource limits in the `chat-workflow` section of
 `footnote.yaml`. Invalid, non-integer, unsafe, or out-of-range values warn and

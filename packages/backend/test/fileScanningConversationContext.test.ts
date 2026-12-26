@@ -115,10 +115,14 @@ test('reads bounded Discord plain text as untrusted file-scan evidence', async (
     assert.deepEqual(result.sources, [
         {
             title: 'Discord attachment 1 (text)',
-            url: attachmentUrl,
+            url: 'urn:footnote:attachment:discord:1',
             snippet: 'Text attachment was read as untrusted context.',
         },
     ]);
+    assert.doesNotMatch(
+        JSON.stringify(result.sources),
+        /cdn\.discordapp\.com/u
+    );
 });
 
 test('does not fetch Discord attachment text from a caller-supplied surface alone', async () => {
@@ -335,6 +339,14 @@ test('preserves image context without caching Discord text', async () => {
     assert.equal(imageCalls, 1);
     assert.ok(mixed.outcome === 'executed');
     assert.ok(imageFollowUp.outcome === 'executed');
+    assert.deepEqual(
+        imageFollowUp.sources?.map(({ url }) => url),
+        ['urn:footnote:attachment:discord:1']
+    );
+    assert.doesNotMatch(
+        JSON.stringify(imageFollowUp.sources),
+        /cdn\.discordapp\.com/u
+    );
     assert.match(
         mixed.evidence?.content.join('\n') ?? '',
         /Synthetic attachment content/u
@@ -614,10 +626,98 @@ test('reports unsupported Discord video as unread without downloading it', async
     assert.deepEqual(result.sources, [
         {
             title: 'Discord attachment 1 (not read)',
-            url: attachmentUrl,
+            url: 'urn:footnote:attachment:discord:1',
             snippet: 'Could not read: Video attachments are unsupported.',
         },
     ]);
+});
+
+test('uses content-free Discord attachment references for image and text citations', async () => {
+    const imageSuccessUrl =
+        'https://cdn.discordapp.com/attachments/123/590/diagram.png?ex=synthetic-exp&is=synthetic-issue&hm=synthetic-signature';
+    const imageFailureUrl =
+        'https://cdn.discordapp.com/attachments/123/591/chart.png?ex=synthetic-exp&is=synthetic-issue&hm=synthetic-signature';
+    const readableTextUrl =
+        'https://cdn.discordapp.com/attachments/123/592/notes.txt?ex=synthetic-exp&is=synthetic-issue&hm=synthetic-signature';
+    const unsupportedTextUrl =
+        'https://cdn.discordapp.com/attachments/123/593/appendix.pdf?ex=synthetic-exp&is=synthetic-issue&hm=synthetic-signature';
+    const executor = createAuthorizedFileScanningExecutor({
+        logger: { warn: () => undefined },
+        imageDescriptionTaskService: {
+            runImageDescriptionTask: async ({ imageUrl }) => {
+                if (imageUrl === imageFailureUrl) {
+                    throw new Error('synthetic image task failure');
+                }
+                return {
+                    task: 'image_description',
+                    result: {
+                        description: 'synthetic chart with two labeled bars',
+                        model: 'test',
+                        usage: {
+                            inputTokens: 1,
+                            outputTokens: 1,
+                            totalTokens: 2,
+                        },
+                        costs: { input: 0, output: 0, total: 0 },
+                    },
+                } satisfies PostInternalImageDescriptionTaskResponse;
+            },
+        },
+        textAttachmentFetcher: async () => new Response('synthetic note text'),
+    });
+
+    const result = await executor(
+        request(
+            'Review these synthetic attachments.',
+            [
+                {
+                    kind: 'image',
+                    url: imageSuccessUrl,
+                    contentType: 'image/png',
+                },
+                {
+                    kind: 'image',
+                    url: imageFailureUrl,
+                    contentType: 'image/png',
+                },
+                {
+                    kind: 'file',
+                    url: readableTextUrl,
+                    contentType: 'text/plain',
+                },
+                {
+                    kind: 'file',
+                    url: unsupportedTextUrl,
+                    contentType: 'application/pdf',
+                },
+            ],
+            'discord'
+        )
+    );
+
+    assert.equal(result.outcome, 'executed');
+    assert.deepEqual(
+        result.sources?.map(({ url }) => url),
+        [
+            'urn:footnote:attachment:discord:1',
+            'urn:footnote:attachment:discord:2',
+            'urn:footnote:attachment:discord:3',
+            'urn:footnote:attachment:discord:4',
+        ]
+    );
+    const serializedSources = JSON.stringify(result.sources);
+    for (const sourceUrl of [
+        imageSuccessUrl,
+        imageFailureUrl,
+        readableTextUrl,
+        unsupportedTextUrl,
+    ]) {
+        assert.equal(serializedSources.includes(sourceUrl), false);
+    }
+    assert.doesNotMatch(
+        serializedSources,
+        /synthetic-(?:exp|issue|signature)|diagram\.png|chart\.png|notes\.txt|appendix\.pdf/u
+    );
 });
 
 test('reports rejected and failed Discord text attachment reads', async () => {

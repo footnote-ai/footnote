@@ -118,6 +118,23 @@ test('public Trace omits retrieved bodies and image-generation prompts', async (
     assert.match(source, /JSON\.stringify\(sanitizedTraceData/u);
 });
 
+test('public Trace renders internal Discord attachment references as plain text', async () => {
+    const source = await readFile(tracePagePath, 'utf8');
+
+    assert.match(
+        source,
+        /if \(protocol === 'http:' \|\| protocol === 'https:'\)/u
+    );
+    assert.match(
+        source,
+        /const safeUrl = toSafeExternalUrl\(citation\.url\);/u
+    );
+    assert.match(
+        source,
+        /<span>\s*\{citation\.title \|\| 'Untitled'\}\s*<\/span>/u
+    );
+});
+
 test('public Trace does not render operator execution diagnostics', async () => {
     const source = await readFile(tracePagePath, 'utf8');
 

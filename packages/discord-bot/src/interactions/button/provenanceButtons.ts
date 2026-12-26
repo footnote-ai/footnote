@@ -35,6 +35,8 @@ const DETAILS_TRUNCATION_SUFFIX = '\n... (truncated)';
 const DETAILS_FALLBACK_REASON = 'metadata_unavailable';
 const DETAILS_INLINE_FIELD_LIMIT = 120;
 const DETAILS_CITATION_LIMIT = 4;
+const isInternalDiscordAttachmentReference = (url: string): boolean =>
+    /^urn:footnote:attachment:discord:\d+$/u.test(url);
 const DETAILS_EXECUTION_EVENT_LIMIT = 5;
 const LISTEN_RETRY_COOLDOWN_MS = 30_000;
 const MAX_COMPLETED_LISTEN_RESPONSES = 500;
@@ -328,7 +330,11 @@ function formatSourcesSection(
         const url = escapeMarkdownLinkUrl(
             formatMarkdownValue(citation.url, 140)
         );
-        lines.push(`${index + 1}. [${title}](${url})`);
+        lines.push(
+            isInternalDiscordAttachmentReference(citation.url)
+                ? `${index + 1}. ${title}`
+                : `${index + 1}. [${title}](${url})`
+        );
     }
 
     if (payload.citations.length > citationCount) {

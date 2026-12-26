@@ -341,6 +341,10 @@ test('rendered citations link only safe http(s) URLs and retain unsafe text', ()
         ...complete,
         citations: [
             { title: 'Safe HTTP', url: 'https://example.com/safe' },
+            {
+                title: 'Discord attachment 1 (text)',
+                url: 'urn:footnote:attachment:discord:1',
+            },
             { title: 'JavaScript citation', url: 'javascript:alert(1)' },
             { title: 'Data citation', url: 'data:text/plain,unsafe' },
         ],
@@ -348,8 +352,10 @@ test('rendered citations link only safe http(s) URLs and retain unsafe text', ()
     const markup = render(unsafe, 'available', 'unavailable');
 
     assert.match(markup, /href="https:\/\/example\.com\/safe"/);
+    assert.doesNotMatch(markup, /href="urn:/u);
     assert.doesNotMatch(markup, /href="javascript:/);
     assert.doesNotMatch(markup, /href="data:/);
+    assert.match(markup, /Discord attachment 1 \(text\)/u);
     assert.match(markup, /JavaScript citation/);
     assert.match(markup, /Data citation/);
 });

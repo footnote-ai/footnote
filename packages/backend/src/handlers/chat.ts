@@ -452,11 +452,14 @@ const createChatHandler = ({
                 authContext
             );
 
-            // From here on, the request is fully normalized and can delegate to the shared workflow.
-            // `surface` describes transport shape; only verified service auth grants CDN fetch authority.
+            // From here on, the request is fully normalized and can delegate
+            // to the shared workflow. Discord text reads require trusted
+            // service auth and an adapter trigger proving explicit invocation.
             const discordAttachmentReadAuthorization =
                 parsedRequestResult.data.surface === 'discord' &&
-                authContext.serviceAuth.isTrustedService
+                authContext.serviceAuth.isTrustedService &&
+                (parsedRequestResult.data.trigger.kind === 'submit' ||
+                    parsedRequestResult.data.trigger.kind === 'invoked')
                     ? ('trusted-service' as const)
                     : undefined;
             const chatResponse = await chatOrchestrator.runChat(chatRequest, {

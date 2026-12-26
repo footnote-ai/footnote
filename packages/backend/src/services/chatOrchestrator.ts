@@ -884,7 +884,7 @@ export const createChatOrchestrator = ({
         context?: {
             advisoryUserMemories?: readonly string[];
             signal?: AbortSignal;
-            /** Backend-derived capability; request surface alone never grants CDN reads. */
+            /** Backend-derived capability requiring trusted service auth and an explicit Discord invocation. */
             discordAttachmentReadAuthorization?: 'trusted-service';
             realtimeContext?: RealtimeConversationSnapshot['context'];
             voiceAnswerTokenLimit?: number;

@@ -344,7 +344,7 @@ test('ordinary Discord chat accepts a user ID in its surface context', async () 
     }
 });
 
-test('Discord text attachment reads require trusted service provenance', async () => {
+test('Discord text attachment reads require trusted service auth and an explicit invocation trigger', async () => {
     const env = process.env as MutableEnv;
     const previousTraceToken = env.TRACE_API_TOKEN;
     const previousAgentToken = env.AGENT_API_TOKEN;
@@ -380,24 +380,29 @@ test('Discord text attachment reads require trusted service provenance', async (
     const server = await createTestServer({
         onGenerationRequest: (request) => generationRequests.push(request),
     });
-    const body = JSON.stringify(
-        createChatRequest({
-            surface: 'discord',
-            attachments: [
-                {
-                    kind: 'file',
-                    url: attachmentUrl,
-                    contentType: 'text/plain',
-                },
-            ],
-        })
-    );
+    const attachmentRequest = (
+        triggerKind: PostChatRequest['trigger']['kind']
+    ) =>
+        JSON.stringify(
+            createChatRequest({
+                surface: 'discord',
+                trigger: { kind: triggerKind },
+                attachments: [
+                    {
+                        kind: 'file',
+                        url: attachmentUrl,
+                        contentType: 'text/plain',
+                    },
+                ],
+            })
+        );
+    const publicBody = attachmentRequest('direct');
 
     try {
         const publicResponse = await originalFetch(`${server.url}/api/chat`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body,
+            body: publicBody,
         });
         assert.equal(publicResponse.status, 200);
         assert.equal(attachmentFetchCalls, 0);
@@ -414,7 +419,7 @@ test('Discord text attachment reads require trusted service provenance', async (
                 'Content-Type': 'application/json',
                 'X-Trace-Token': 'trace-secret',
             },
-            body,
+            body: attachmentRequest('submit'),
         });
         assert.equal(trustedResponse.status, 200);
         assert.equal(attachmentFetchCalls, 1);
@@ -422,6 +427,58 @@ test('Discord text attachment reads require trusted service provenance', async (
             generationRequests.some((request) =>
                 JSON.stringify(request.messages).includes(attachmentText)
             ),
+            true
+        );
+
+        for (const triggerKind of [
+            'direct',
+            'alias_candidate',
+            'catchup',
+        ] as const) {
+            const generationRequestStart = generationRequests.length;
+            const ambientResponse = await originalFetch(
+                `${server.url}/api/chat`,
+                {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-Trace-Token': 'trace-secret',
+                    },
+                    body: attachmentRequest(triggerKind),
+                }
+            );
+            assert.equal(ambientResponse.status, 200);
+            assert.equal(attachmentFetchCalls, 1);
+            assert.equal(
+                generationRequests
+                    .slice(generationRequestStart)
+                    .some((request) =>
+                        JSON.stringify(request.messages).includes(
+                            attachmentText
+                        )
+                    ),
+                false,
+                `${triggerKind} requests must not receive attachment text`
+            );
+        }
+
+        const invokedRequestStart = generationRequests.length;
+        const invokedResponse = await originalFetch(`${server.url}/api/chat`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-Trace-Token': 'trace-secret',
+            },
+            body: attachmentRequest('invoked'),
+        });
+        assert.equal(invokedResponse.status, 200);
+        assert.equal(attachmentFetchCalls, 2);
+        assert.equal(
+            generationRequests
+                .slice(invokedRequestStart)
+                .some((request) =>
+                    JSON.stringify(request.messages).includes(attachmentText)
+                ),
             true
         );
 
@@ -449,7 +506,7 @@ test('Discord text attachment reads require trusted service provenance', async (
             }
         );
         assert.equal(trustedWebResponse.status, 200);
-        assert.equal(attachmentFetchCalls, 1);
+        assert.equal(attachmentFetchCalls, 2);
     } finally {
         globalThis.fetch = originalFetch;
         await server.close();

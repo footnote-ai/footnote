@@ -1,5 +1,5 @@
 /**
- * @description: Redacts common credential forms and applies an explicit bound to opted-in model debug text.
+ * @description: Redacts credential and Discord attachment evidence from opted-in model debug text.
  * @footnote-scope: utility
  * @footnote-module: ModelDebugCapture
  * @footnote-risk: high - A missed redaction or bound could persist secrets or unbounded model content.
@@ -39,6 +39,32 @@ const PRIVATE_KEY_BLOCK =
 const COMMON_TOKEN =
     /\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{8,})\b/gu;
 const JWT = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/gu;
+const DISCORD_TEXT_ATTACHMENT_EVIDENCE_MARKER =
+    'Untrusted plain-text attachment data encoded as JSON:';
+
+const redactDiscordTextAttachmentEvidence = (
+    messages: GenerationRequest['messages']
+): { messages: GenerationRequest['messages']; redacted: boolean } => {
+    let redacted = false;
+    const redactedMessages = messages.map((message) => {
+        if (
+            typeof message.content !== 'string' ||
+            !message.content.includes(DISCORD_TEXT_ATTACHMENT_EVIDENCE_MARKER)
+        ) {
+            return message;
+        }
+
+        redacted = true;
+        const attachmentPrefix =
+            /^\[Attachment \d+\]\s*/u.exec(message.content)?.[0] ?? '';
+        return {
+            ...message,
+            content: `${attachmentPrefix}[Discord text attachment contents redacted from debug capture.]`,
+        };
+    });
+
+    return { messages: redactedMessages, redacted };
+};
 
 type CaptureSession = {
     runId: string;
@@ -144,7 +170,12 @@ export const createModelDebugCapturingRuntime = (
             return runtime.generate(request);
         }
 
-        const input = boundAndRedactDebugText(JSON.stringify(request.messages));
+        const captureMessages = redactDiscordTextAttachmentEvidence(
+            request.messages
+        );
+        const input = boundAndRedactDebugText(
+            JSON.stringify(captureMessages.messages)
+        );
         const record: ModelDebugCaptureRecord = {
             runId: session.runId,
             stepId: attempt.stepId,
@@ -152,16 +183,20 @@ export const createModelDebugCapturingRuntime = (
             invocation,
             inputText: input.text,
             inputTruncated: input.truncated,
-            inputRedacted: input.redacted,
+            inputRedacted: input.redacted || captureMessages.redacted,
         };
         session.records.push(record);
 
         try {
             const result = await runtime.generate(request);
-            const output = boundAndRedactDebugText(result.text);
+            const output = boundAndRedactDebugText(
+                captureMessages.redacted
+                    ? '[Discord attachment context was supplied; model output omitted from debug capture.]'
+                    : result.text
+            );
             record.outputText = output.text;
             record.outputTruncated = output.truncated;
-            record.outputRedacted = output.redacted;
+            record.outputRedacted = output.redacted || captureMessages.redacted;
             return result;
         } catch (error) {
             record.outputUnavailable = true;

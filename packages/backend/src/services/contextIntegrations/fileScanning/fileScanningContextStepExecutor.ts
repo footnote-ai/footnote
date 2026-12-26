@@ -52,6 +52,70 @@ type CreateFileScanningContextStepExecutorOptions = {
 };
 
 const FILE_SCAN_TOOL_NAME = 'file_scan';
+const DISCORD_ATTACHMENT_CITATION_URI_PREFIX =
+    'urn:footnote:attachment:discord:';
+
+const toDiscordAttachmentCitation = (
+    citation: Citation,
+    attachments: ReturnType<typeof getAttachmentsFromUnknownInput>
+): Citation => {
+    const titleSlot = /^(?:Discord )?attachment (\d+)\b/iu.exec(citation.title);
+    const titleSlotNumber = Number(titleSlot?.[1]);
+    const titleAttachmentIndex =
+        Number.isSafeInteger(titleSlotNumber) && titleSlotNumber >= 1
+            ? titleSlotNumber - 1
+            : -1;
+    const titleAttachment = attachments[titleAttachmentIndex];
+    const matchingAttachmentIndex = attachments.findIndex(
+        (attachment) => attachment.url === citation.url
+    );
+    const attachmentIndex =
+        titleAttachment?.url === citation.url
+            ? titleAttachmentIndex
+            : matchingAttachmentIndex >= 0
+              ? matchingAttachmentIndex
+              : titleAttachmentIndex;
+
+    return attachmentIndex < 0
+        ? citation
+        : {
+              ...citation,
+              url: `${DISCORD_ATTACHMENT_CITATION_URI_PREFIX}${attachmentIndex + 1}`,
+          };
+};
+
+const protectDiscordAttachmentCitations = (
+    citations: Citation[],
+    attachments: ReturnType<typeof getAttachmentsFromUnknownInput>,
+    isDiscordSurface: boolean
+): Citation[] =>
+    isDiscordSurface
+        ? citations.map((citation) =>
+              toDiscordAttachmentCitation(citation, attachments)
+          )
+        : citations;
+
+const protectDiscordContextStepResultSources = (
+    result: ContextStepResult,
+    attachments: ReturnType<typeof getAttachmentsFromUnknownInput>,
+    isDiscordSurface: boolean
+): ContextStepResult => {
+    if (
+        !isDiscordSurface ||
+        (result.outcome !== 'executed' && result.outcome !== 'failed')
+    ) {
+        return result;
+    }
+
+    return {
+        ...result,
+        sources: protectDiscordAttachmentCitations(
+            result.sources ?? [],
+            attachments,
+            true
+        ),
+    };
+};
 
 export const createFileScanningContextStepExecutor = ({
     imageDescriptionTaskService,
@@ -67,6 +131,7 @@ export const createFileScanningContextStepExecutor = ({
         const attachmentList = getAttachmentsFromUnknownInput(
             input.request.input?.attachments
         );
+        const isDiscordSurface = input.request.input?.surface === 'discord';
         const userContext =
             typeof input.request.input?.latestUserInput === 'string'
                 ? input.request.input.latestUserInput.trim()
@@ -95,7 +160,11 @@ export const createFileScanningContextStepExecutor = ({
             });
             if (lookup?.status === 'reused') {
                 return {
-                    ...lookup.result,
+                    ...protectDiscordContextStepResultSources(
+                        lookup.result,
+                        attachmentList,
+                        isDiscordSurface
+                    ),
                     integrationContext: imageContextIntegrationStatus(
                         'file_scan',
                         'reused'
@@ -115,7 +184,6 @@ export const createFileScanningContextStepExecutor = ({
         }
 
         const imageAttachments = attachmentList.filter(isImageAttachment);
-        const isDiscordSurface = input.request.input?.surface === 'discord';
         const nonImageAttachments = attachmentList.filter(
             (attachment) => !isImageAttachment(attachment)
         );
@@ -165,7 +233,11 @@ export const createFileScanningContextStepExecutor = ({
             : undefined;
         if (lookup?.status === 'reused' && !hasDiscordNonImageAttachments) {
             return {
-                ...lookup.result,
+                ...protectDiscordContextStepResultSources(
+                    lookup.result,
+                    attachmentList,
+                    isDiscordSurface
+                ),
                 integrationContext: imageContextIntegrationStatus(
                     'file_scan',
                     'reused'
@@ -358,6 +430,16 @@ export const createFileScanningContextStepExecutor = ({
                       ? 'provider_unavailable'
                       : 'provider_failed'
                   : 'provider_partial';
+        const protectedSources = protectDiscordAttachmentCitations(
+            sources,
+            attachmentList,
+            isDiscordSurface
+        );
+        const protectedImageSources = protectDiscordAttachmentCitations(
+            imageSources,
+            attachmentList,
+            isDiscordSurface
+        );
         const result = buildExecutedContextStepResult({
             toolName: FILE_SCAN_TOOL_NAME,
             evidence: {
@@ -369,7 +451,7 @@ export const createFileScanningContextStepExecutor = ({
             ...(trustedInstructions.length > 0 && {
                 trustedInstructions: Array.from(new Set(trustedInstructions)),
             }),
-            sources,
+            sources: protectedSources,
             integrationContext: imageContextIntegrationStatus(
                 'file_scan',
                 (imageContextScope === undefined ||
@@ -393,7 +475,7 @@ export const createFileScanningContextStepExecutor = ({
                 ? buildExecutedContextStepResult({
                       toolName: FILE_SCAN_TOOL_NAME,
                       evidence: { content: imageEvidenceContent },
-                      sources: imageSources,
+                      sources: protectedImageSources,
                       integrationContext: imageContextIntegrationStatus(
                           'file_scan',
                           refresh ? 'refreshed' : 'scanned'

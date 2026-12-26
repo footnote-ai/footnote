@@ -141,6 +141,44 @@ test('split provenance buttons create drawer-equivalent ephemeral messages', asy
     }
 });
 
+test('Discord attachment citations render as source text without links', async () => {
+    const originalGetTrace = botApi.getTrace;
+    const editReplyPayloads: unknown[] = [];
+    const deferReplyPayloads: unknown[] = [];
+    botApi.getTrace = (async () => ({
+        status: 200,
+        data: {
+            ...actionMetadata,
+            citations: [
+                {
+                    title: 'Discord attachment 1 (text)',
+                    url: 'urn:footnote:attachment:discord:1',
+                },
+            ],
+        },
+    })) as typeof botApi.getTrace;
+
+    try {
+        await handleProvenanceButtonInteraction(
+            createActionInteraction(
+                'sources',
+                actionMetadata.responseId,
+                editReplyPayloads,
+                deferReplyPayloads
+            ) as unknown as ButtonInteraction
+        );
+    } finally {
+        botApi.getTrace = originalGetTrace;
+    }
+
+    const sources = String(
+        (editReplyPayloads[0] as { content?: string } | undefined)?.content
+    );
+    assert.match(sources, /1\. Discord attachment 1 \(text\)/u);
+    assert.doesNotMatch(sources, /\[Discord attachment/u);
+    assert.doesNotMatch(sources, /urn:footnote:|https?:/u);
+});
+
 test('details action renders markdown sections with execution table and trace viewer link', async () => {
     const originalGetTrace = botApi.getTrace;
     const deferReplyPayloads: unknown[] = [];

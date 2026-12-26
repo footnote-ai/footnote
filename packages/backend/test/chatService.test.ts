@@ -42,6 +42,9 @@ import type { RunBoundedReviewWorkflowResult } from '../src/services/workflowCor
 import { runBoundedReviewWorkflow } from '../src/services/workflowCore/reviewedChatWorkflow.js';
 import type { ConversationContextEnvelope } from '../src/services/conversationContextService.js';
 import { createProviderAvailabilityStore } from '../src/services/providerAvailability.js';
+import { buildServiceSections } from '../src/config/sections/services.js';
+import { createFileScanningContextStepExecutor } from '../src/services/contextIntegrations/fileScanning/fileScanningContextStepExecutor.js';
+import { projectTraceMetadataForDisplay } from '../src/storage/traces/traceDisplayProjection.js';
 
 const createRuntime = (
     overrides: Partial<GenerationResult> = {}
@@ -1621,6 +1624,105 @@ test('runChatMessages reports context-step evidence as retrieval used', async ()
         intent: undefined,
         contextSize: undefined,
     });
+});
+
+test('Discord file-scan citations stay content-free through response and trace metadata', async () => {
+    const attachmentUrl =
+        'https://cdn.discordapp.com/attachments/123/594/meeting-notes.txt?ex=synthetic-exp&is=synthetic-issue&hm=synthetic-signature';
+    const fileScanExecutor = createFileScanningContextStepExecutor({
+        logger: { warn: () => undefined },
+        discordTextAttachmentLimits: buildServiceSections({}, () => undefined)
+            .chatWorkflow.contextIntegrations.discordTextAttachments,
+        discordAttachmentReadAuthorization: 'trusted-service',
+        textAttachmentFetcher: async () => new Response('Synthetic note text.'),
+    });
+    const fileScanResult = await fileScanExecutor({
+        request: {
+            integrationName: 'file_scan',
+            requested: true,
+            eligible: true,
+            input: {
+                surface: 'discord',
+                latestUserInput: 'Summarize the synthetic note.',
+                attachments: [
+                    {
+                        kind: 'file',
+                        url: attachmentUrl,
+                        contentType: 'text/plain',
+                    },
+                ],
+            },
+        },
+        workflowId: 'workflow-discord-citation',
+        workflowName: 'chat',
+        attempt: 1,
+    });
+    let storedMetadata: ResponseMetadata | undefined;
+    const chatService = createChatService({
+        generationRuntime: createRuntime({
+            text: 'Synthetic attachment summary.',
+            provenance: 'Inferred',
+            citations: [],
+        }),
+        storeTrace: async (metadata) => {
+            storedMetadata = metadata;
+        },
+        buildResponseMetadata,
+        defaultModel: 'gpt-5-mini',
+        recordUsage: () => undefined,
+        chatWorkflowConfig: {
+            modeId: 'grounded',
+            reviewLoopEnabled: true,
+            maxIterations: 0,
+            maxDurationMs: 15_000,
+        },
+        runReviewWorkflow: async () => ({
+            outcome: 'generated',
+            generationResult: {
+                text: 'Synthetic attachment summary.',
+                model: 'gpt-5-mini',
+                provenance: 'Inferred',
+                citations: [],
+            },
+            workflowLineage: {
+                workflowId: 'workflow-discord-citation',
+                workflowName: 'message_reviewed',
+                status: 'completed',
+                terminationReason: 'goal_satisfied',
+                stepCount: 1,
+                maxSteps: 8,
+                steps: [],
+            },
+            contextStepResults: [fileScanResult],
+        }),
+    });
+
+    const response = await chatService.runChatMessages({
+        messages: [{ role: 'user', content: 'Summarize the synthetic note.' }],
+        conversationSnapshot: 'Summarize the synthetic note.',
+    });
+
+    assert.deepEqual(
+        response.metadata.citations.map(({ url }) => url),
+        ['urn:footnote:attachment:discord:1']
+    );
+    assert.ok(storedMetadata);
+    const traceDisplay = projectTraceMetadataForDisplay(
+        storedMetadata,
+        storedMetadata.responseId
+    );
+    assert.deepEqual(
+        traceDisplay?.citations.map(({ url }) => url),
+        ['urn:footnote:attachment:discord:1']
+    );
+    for (const value of [
+        JSON.stringify(response.metadata),
+        JSON.stringify(storedMetadata),
+        JSON.stringify(traceDisplay),
+    ]) {
+        assert.equal(value.includes(attachmentUrl), false);
+        assert.doesNotMatch(value, /synthetic-(?:exp|issue|signature)/u);
+    }
 });
 
 test('runChatMessages passes non-retrieval facts for plain VoltAgent-backed runs', async () => {

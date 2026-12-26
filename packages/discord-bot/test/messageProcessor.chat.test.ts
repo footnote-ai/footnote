@@ -1207,19 +1207,19 @@ test('processMessage sends deterministic notices for unread and unsupported Disc
         citations: [
             {
                 title: 'Discord attachment 1 (not read)',
-                url: attachmentUrl,
+                url: 'urn:footnote:attachment:discord:1',
                 snippet:
                     'Could not read: The text attachment could not be downloaded.',
             },
             {
                 title: 'Discord attachment 2 (not read)',
-                url: unsupportedAttachmentUrl,
+                url: 'urn:footnote:attachment:discord:2',
                 snippet:
                     'Could not read: This attachment format is unsupported for text reading.',
             },
             {
                 title: 'Discord attachment 3 (not read)',
-                url: 'https://cdn.discordapp.com/attachments/123/999/other.mp4',
+                url: 'urn:footnote:attachment:discord:3',
                 snippet:
                     'Could not read: The text attachment could not be downloaded.',
             },
@@ -1269,6 +1269,7 @@ test('processMessage sends deterministic notices for unread and unsupported Disc
     assert.deepEqual(sentMessages, [
         'Attachment note: Discord attachment 1 could not be read: The text attachment could not be downloaded. Discord attachment 2 could not be read: This attachment format is unsupported for text reading. Readable text formats are UTF-8 .txt, .md/.markdown, .csv/.tsv, .json/.jsonl/.ndjson, .yaml/.yml, .toml, .ini/.conf, .log, and .xml.',
     ]);
+    assert.doesNotMatch(sentMessages[0] ?? '', /cdn\.discordapp\.com/u);
 });
 
 test('processMessage omits attachment notices after ignored or enforced responses', async () => {
@@ -1289,7 +1290,7 @@ test('processMessage omits attachment notices after ignored or enforced response
     const citations = [
         {
             title: 'Discord attachment 1 (not read)',
-            url: attachmentUrl,
+            url: 'urn:footnote:attachment:discord:1',
             snippet:
                 'Could not read: The text attachment could not be downloaded.',
         },
@@ -1631,6 +1632,48 @@ test('buildChatRequestFromMessage marks plaintext alias triggers as candidates',
         otherParticipantMentioned: false,
         replyToOtherParticipant: false,
     });
+});
+
+test('buildChatRequestFromMessage keeps incidental attachment messages as catchup', async () => {
+    const processor = createProcessor();
+    const processorAccess = processor as unknown as ProcessorPrivateAccess;
+    processorAccess.buildRawConversationHistory = async () => [
+        { role: 'user', content: 'Earlier channel context.' },
+    ];
+    const message = createChatBuildMessage() as unknown as {
+        attachments: {
+            size: number;
+            map: (callback: (attachment: unknown) => unknown) => unknown[];
+        };
+    };
+    message.attachments = {
+        size: 1,
+        map: (callback) => [
+            callback({
+                id: 'attachment-ambient',
+                url: 'https://cdn.discordapp.com/attachments/123/596/ambient.txt',
+                contentType: 'text/plain',
+            }),
+        ],
+    };
+
+    const built = await processorAccess.buildChatRequestFromMessage(
+        message as never,
+        ''
+    );
+
+    if (!built) {
+        throw new Error('Expected chat request to be built');
+    }
+
+    assert.equal(built.request.trigger.kind, 'catchup');
+    assert.deepEqual(built.request.attachments, [
+        {
+            kind: 'file',
+            url: 'https://cdn.discordapp.com/attachments/123/596/ambient.txt',
+            contentType: 'text/plain',
+        },
+    ]);
 });
 
 test('buildChatRequestFromMessage preserves explicit assistant precedence over other mentions', async () => {

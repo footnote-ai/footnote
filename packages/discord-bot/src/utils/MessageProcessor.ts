@@ -566,31 +566,42 @@ export class MessageProcessor {
     }
 
     /**
-     * Builds a deterministic user-facing notice from backend-owned attachment status citations.
-     * Only citations for URLs attached to the triggering Discord message are surfaced here.
+     * Builds a deterministic notice from backend-owned attachment statuses.
+     * Only file-scan slots in the triggering message are surfaced here.
      */
     private getDiscordAttachmentNotice(
         message: Message,
         chatResponse: DiscordChatApiResponse
     ): string | null {
         const metadataValue = (chatResponse as { metadata?: unknown }).metadata;
-        const attachmentUrls = new Set(
-            message.attachments.map((attachment) => attachment.url)
-        );
+        const messageAttachments = Array.from(message.attachments.values());
         const unreadAttachments =
             hasResponseMetadata(metadataValue) &&
             Array.isArray(metadataValue.citations)
-                ? metadataValue.citations.filter(
-                      (citation) =>
-                          attachmentUrls.has(citation.url) &&
-                          /^Discord attachment \d+ \(not read\)$/u.test(
+                ? metadataValue.citations.filter((citation) => {
+                      const titleMatch =
+                          /^Discord attachment (\d+) \(not read\)$/u.exec(
                               citation.title
-                          ) &&
+                          );
+                      const slot = Number(titleMatch?.[1]);
+                      return (
+                          Number.isSafeInteger(slot) &&
+                          slot >= 1 &&
+                          slot <= messageAttachments.length &&
+                          citation.url ===
+                              `urn:footnote:attachment:discord:${slot}` &&
                           citation.snippet?.startsWith('Could not read:')
-                  )
+                      );
+                  })
                 : [];
-        const unreadUrls = new Set(
-            unreadAttachments.map((citation) => citation.url)
+        const unreadSlots = new Set(
+            unreadAttachments.map((citation) =>
+                Number(
+                    /^Discord attachment (\d+) \(not read\)$/u.exec(
+                        citation.title
+                    )?.[1]
+                )
+            )
         );
         const notices = unreadAttachments.map((citation) => {
             const reason = citation.snippet
@@ -601,35 +612,31 @@ export class MessageProcessor {
 
         // Keep the video acknowledgement deterministic even when the backend
         // chooses an action without response metadata (for example, ignore).
-        Array.from(message.attachments.values()).forEach(
-            (attachment, index) => {
-                const extension = attachment.name
-                    ?.trim()
-                    .toLowerCase()
-                    .split('.')
-                    .at(-1);
-                const isVideo =
-                    attachment.contentType
-                        ?.toLowerCase()
-                        .startsWith('video/') ||
-                    [
-                        'avi',
-                        'm4v',
-                        'mkv',
-                        'mov',
-                        'mp4',
-                        'mpeg',
-                        'mpg',
-                        'webm',
-                        'wmv',
-                    ].includes(extension ?? '');
-                if (isVideo && !unreadUrls.has(attachment.url)) {
-                    notices.push(
-                        `Discord attachment ${index + 1} could not be read: Video attachments are unsupported.`
-                    );
-                }
+        messageAttachments.forEach((attachment, index) => {
+            const extension = attachment.name
+                ?.trim()
+                .toLowerCase()
+                .split('.')
+                .at(-1);
+            const isVideo =
+                attachment.contentType?.toLowerCase().startsWith('video/') ||
+                [
+                    'avi',
+                    'm4v',
+                    'mkv',
+                    'mov',
+                    'mp4',
+                    'mpeg',
+                    'mpg',
+                    'webm',
+                    'wmv',
+                ].includes(extension ?? '');
+            if (isVideo && !unreadSlots.has(index + 1)) {
+                notices.push(
+                    `Discord attachment ${index + 1} could not be read: Video attachments are unsupported.`
+                );
             }
-        );
+        });
         if (notices.length === 0) return null;
 
         return `Attachment note: ${notices.join(' ')} Readable text formats are UTF-8 .txt, .md/.markdown, .csv/.tsv, .json/.jsonl/.ndjson, .yaml/.yml, .toml, .ini/.conf, .log, and .xml.`;
