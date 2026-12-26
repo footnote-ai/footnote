@@ -7422,7 +7422,7 @@ components:
                 slot:
                     type: integer
                     minimum: 1
-                    maximum: 8
+                    maximum: 10
                 mediaType:
                     type: string
                     minLength: 3
@@ -7431,7 +7431,8 @@ components:
                 byteLength:
                     type: integer
                     minimum: 0
-                    maximum: 262144
+                    maximum: 9007199254740991
+                    description: "Nonnegative safe integer byte count, capped at JavaScript's maximum safe integer."
                 outcome:
                     type: string
                     enum:

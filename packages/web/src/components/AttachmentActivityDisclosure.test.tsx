@@ -75,6 +75,18 @@ test('renders per-attachment outcomes, normalized facts, and model-input disposi
                 },
                 { slot: 7, outcome: 'not_read', reason: 'unsupported_format' },
                 { slot: 8, outcome: 'text_read' },
+                {
+                    slot: 9,
+                    mediaType: 'application/octet-stream',
+                    byteLength: 1073741825,
+                    outcome: 'not_read',
+                    reason: 'per_file_limit',
+                },
+                {
+                    slot: 10,
+                    outcome: 'not_processed',
+                    reason: 'combined_limit',
+                },
             ]}
             generationProviders={getGenerationProviders({
                 execution: [
@@ -103,8 +115,12 @@ test('renders per-attachment outcomes, normalized facts, and model-input disposi
         'Attachment 5: Processing failed',
         'Attachment 6: Not processed',
         'Attachment 7: Not read',
+        'Attachment 9: Not read',
+        'Attachment 10: Not processed',
         'text/plain',
+        'application/octet-stream',
         '2,400 bytes',
+        '1,073,741,825 bytes',
         'Text included in model input',
         'Text truncated in model input',
         'Text omitted from model input',

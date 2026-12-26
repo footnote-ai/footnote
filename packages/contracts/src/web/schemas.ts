@@ -2243,14 +2243,20 @@ export const ProjectContextMetadataSchema: z.ZodType<ProjectContextMetadata> = z
 /** @api.operationId: getTrace @api.path: GET /api/traces/{responseId} */
 export const AttachmentActivitySchema = z
     .object({
-        slot: z.number().int().min(1).max(8),
+        slot: z.number().int().min(1).max(10),
         mediaType: z
             .string()
             .min(3)
             .max(127)
             .regex(/^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/)
             .optional(),
-        byteLength: z.number().int().safe().min(0).max(262144).optional(),
+        byteLength: z
+            .number()
+            .int()
+            .safe()
+            .min(0)
+            .max(Number.MAX_SAFE_INTEGER)
+            .optional(),
         outcome: z.enum([
             'text_read',
             'image_described',

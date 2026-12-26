@@ -601,6 +601,18 @@ test('ResponseMetadataSchema validates content-free attachment activity', () => 
             byteLength: 262144,
             outcome: 'not_read',
         },
+        {
+            slot: 9,
+            mediaType: 'application/octet-stream',
+            byteLength: 1073741824,
+            outcome: 'not_read',
+        },
+        {
+            slot: 10,
+            mediaType: 'application/octet-stream',
+            byteLength: Number.MAX_SAFE_INTEGER,
+            outcome: 'not_processed',
+        },
     ];
     const parsed = ResponseMetadataSchema.safeParse({
         ...baseMetadata,
@@ -614,9 +626,15 @@ test('ResponseMetadataSchema validates content-free attachment activity', () => 
 
     for (const invalidActivity of [
         [{ slot: 0, outcome: 'text_read' }],
-        [{ slot: 9, outcome: 'text_read' }],
+        [{ slot: 11, outcome: 'text_read' }],
         [{ slot: 1, byteLength: -1, outcome: 'text_read' }],
-        [{ slot: 1, byteLength: 262145, outcome: 'text_read' }],
+        [
+            {
+                slot: 1,
+                byteLength: Number.MAX_SAFE_INTEGER + 1,
+                outcome: 'text_read',
+            },
+        ],
         [{ slot: 1, byteLength: 1.5, outcome: 'text_read' }],
         [{ slot: 1, mediaType: 'Text/Plain', outcome: 'text_read' }],
         [
@@ -644,6 +662,21 @@ test('ResponseMetadataSchema validates content-free attachment activity', () => 
             false
         );
     }
+});
+
+test('OpenAPI attachment activity keeps ten slots and safe integer byte lengths', () => {
+    const attachmentSchema = openApiSource
+        .split('\n        AttachmentActivity:')[1]
+        ?.split('\n        ResponseMetadataBase:')[0];
+
+    assert.ok(attachmentSchema);
+    assert.match(attachmentSchema, /slot:[\s\S]*?maximum:\s*10/u);
+    const byteLengthMaximum = Number(
+        attachmentSchema.match(/byteLength:[\s\S]*?maximum:\s*(\d+)/u)?.[1]
+    );
+    assert.equal(byteLengthMaximum, Number.MAX_SAFE_INTEGER);
+    assert.ok(byteLengthMaximum > 262144);
+    assert.match(attachmentSchema, /mediaType:[\s\S]*?maxLength:\s*127/u);
 });
 
 test('ResponseMetadataSchema accepts presentation settings metadata', () => {
