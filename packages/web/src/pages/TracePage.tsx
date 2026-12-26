@@ -29,6 +29,9 @@ import PublicPageLayout from '@components/PublicPageLayout';
 import MarkdownResponse from '@components/MarkdownResponse';
 import ResponseCarousel from '@components/ResponseCarousel';
 import TraceWorkflowDetails from '@components/TraceWorkflowDetails';
+import AttachmentActivityDisclosure, {
+    getGenerationProviders,
+} from '@components/AttachmentActivityDisclosure';
 import { api, isApiClientError } from '../utils/api';
 import { createScopedLogger } from '../utils/logger';
 import {
@@ -71,6 +74,7 @@ type DisplayTrace = {
     staleAfter: string | null;
     citationCount: number;
     citations: ServerMetadata['citations'];
+    attachmentActivity: ServerMetadata['attachmentActivity'];
     evaluator: ServerMetadata['evaluator'] | null;
     workflow: WorkflowRecord | null;
     presentation: ServerMetadata['presentation'] | null;
@@ -239,6 +243,9 @@ const buildDisplayTrace = (traceData: ServerMetadata): DisplayTrace => ({
     citationCount: traceData.citations?.length ?? 0,
     citations:
         traceData.citations?.map(({ title, url }) => ({ title, url })) ?? [],
+    attachmentActivity: traceData.attachmentActivity?.map((item) => ({
+        ...item,
+    })),
     evaluator: traceData.evaluator ?? null,
     workflow: sanitizeWorkflowForDisplay(traceData.workflow),
     presentation: sanitizePresentationForDisplay(traceData.presentation),
@@ -573,6 +580,15 @@ const TracePage = (): JSX.Element => {
                                     : 'N/A'}
                             </p>
                         </article>
+                        <AttachmentActivityDisclosure
+                            activity={traceData.attachmentActivity}
+                            generationProviders={getGenerationProviders(
+                                traceData
+                            )}
+                            unavailable={traceData.displayIntegrity?.unavailableFields.includes(
+                                'attachmentActivity'
+                            )}
+                        />
                         <TraceWorkflowDetails
                             workflow={sanitizeWorkflowForDisplay(
                                 traceData.workflow
@@ -844,6 +860,14 @@ const TracePage = (): JSX.Element => {
                     or <a href="#trace-raw">open raw trace JSON</a>.
                 </p>
             </article>
+
+            <AttachmentActivityDisclosure
+                activity={sanitizedTraceData.attachmentActivity}
+                generationProviders={getGenerationProviders(traceData)}
+                unavailable={sanitizedTraceData.displayIntegrity.unavailableFields.includes(
+                    'attachmentActivity'
+                )}
+            />
 
             <article
                 className="card trace-card"

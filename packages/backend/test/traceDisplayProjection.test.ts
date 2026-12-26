@@ -35,6 +35,60 @@ const baseTrace = {
     secretPrompt: 'must not be returned',
 };
 
+test('public trace preserves valid content-free attachment activity', () => {
+    const activity = [
+        {
+            slot: 1,
+            mediaType: 'text/plain',
+            byteLength: 24,
+            outcome: 'text_read' as const,
+            modelInputDisposition: 'included' as const,
+        },
+        {
+            slot: 2,
+            mediaType: 'image/png',
+            outcome: 'image_described' as const,
+            modelInputDisposition: 'not_applicable' as const,
+        },
+    ];
+    const projected = projectTraceMetadataForDisplay(
+        { ...baseTrace, attachmentActivity: activity },
+        baseTrace.responseId
+    );
+
+    assert.deepEqual(projected?.attachmentActivity, activity);
+    assert.equal(
+        projected?.displayIntegrity.unavailableFields.includes(
+            'attachmentActivity'
+        ),
+        false
+    );
+});
+
+test('public trace omits malformed attachment activity and reports it unavailable', () => {
+    const projected = projectTraceMetadataForDisplay(
+        {
+            ...baseTrace,
+            attachmentActivity: [
+                {
+                    slot: 1,
+                    outcome: 'text_read',
+                    extra: true,
+                },
+            ],
+        },
+        baseTrace.responseId
+    );
+
+    assert.equal(projected?.attachmentActivity, undefined);
+    assert.equal(projected?.displayIntegrity.status, 'partial');
+    assert.ok(
+        projected?.displayIntegrity.unavailableFields.includes(
+            'attachmentActivity'
+        )
+    );
+});
+
 test('public cache receipts withhold diagnostics and summaries are derived from Attempts', () => {
     const workflow: WorkflowRecord = {
         workflowId: 'cache-fixture',

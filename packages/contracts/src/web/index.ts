@@ -290,6 +290,7 @@ export {
     PostSetupRepositoryContextLoadRequestSchema,
     PostSetupRepositoryContextLoadResponseSchema,
     CitationSchema,
+    AttachmentActivitySchema,
     GetTraceApiResponseSchema,
     GetIncidentResponseSchema,
     GetIncidentsResponseSchema,

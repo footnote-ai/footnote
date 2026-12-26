@@ -50,6 +50,8 @@ paths:
                 - packages/contracts/src/web/schemas.ts#PostChatResponseSchema
                 - packages/contracts/src/web/schemas.ts#ChatAssistantIdentitySchema
                 - packages/contracts/src/web/schemas.ts#ResponseMetadataSchema
+                - packages/contracts/src/policy/types.ts#AttachmentActivity
+                - packages/contracts/src/web/schemas.ts#AttachmentActivitySchema
                 - packages/contracts/src/web/schemas.ts#PresentationMetadataSchema
                 - packages/contracts/src/policy/types.ts#PresentationMetadata
                 - packages/contracts/src/policy/types.ts#PresentationSettingsMetadata
@@ -727,6 +729,8 @@ paths:
                 - packages/contracts/src/web/types.ts#GetTraceResponse
                 - packages/contracts/src/web/types.ts#GetTraceStaleResponse
                 - packages/contracts/src/web/types.ts#TraceDisplayMetadata
+                - packages/contracts/src/policy/types.ts#AttachmentActivity
+                - packages/contracts/src/web/schemas.ts#AttachmentActivitySchema
             summary: Fetch a stored trace
             description: >
                 Return stored trace metadata by response ID. Malformed nested provenance fields are omitted and listed
@@ -3753,8 +3757,8 @@ components:
                 voicePersona:
                     type: object
                     description: >-
-                        Voice persona and the sources of its settings. Excludes display names,
-                        overlay text and file paths.
+                        Voice persona and the sources of its settings. Excludes display names, overlay text and file
+                        paths.
                     properties:
                         personaId:
                             type: string
@@ -7409,6 +7413,53 @@ components:
                     minimum: 0
                     maximum: 1
             additionalProperties: false
+        AttachmentActivity:
+            type: object
+            required:
+                - slot
+                - outcome
+            properties:
+                slot:
+                    type: integer
+                    minimum: 1
+                    maximum: 8
+                mediaType:
+                    type: string
+                    minLength: 3
+                    maxLength: 127
+                    pattern: '^[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*$'
+                byteLength:
+                    type: integer
+                    minimum: 0
+                    maximum: 262144
+                outcome:
+                    type: string
+                    enum:
+                        - text_read
+                        - image_described
+                        - not_read
+                        - processing_failed
+                        - not_processed
+                reason:
+                    type: string
+                    enum:
+                        - unsupported_format
+                        - invalid_format
+                        - invalid_encoding
+                        - per_file_limit
+                        - combined_limit
+                        - timeout
+                        - download_failed
+                        - workflow_suppressed
+                modelInputDisposition:
+                    type: string
+                    enum:
+                        - included
+                        - truncated
+                        - omitted
+                        - not_applicable
+                        - unknown
+            additionalProperties: false
         ResponseMetadataBase:
             type: object
             properties:
@@ -7436,6 +7487,11 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/Citation'
+                attachmentActivity:
+                    description: 'Content-free attachment processing facts; excludes filenames, source URLs, and content.'
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/AttachmentActivity'
                 execution:
                     type: array
                     items:

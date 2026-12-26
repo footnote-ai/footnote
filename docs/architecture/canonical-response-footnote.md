@@ -75,6 +75,17 @@ does not manufacture a prepared Trace identity.
 The footnote is a focused view of response metadata, not a replacement for the
 full response or trace.
 
+When response metadata includes attachment activity, the web answer and trace
+show a compact per-slot disclosure with processing outcome, normalized media
+type and actual byte length when recorded. Text rows show whether extracted text
+was included, truncated or omitted from assembled model input; this records
+request assembly and does not establish what a model read or relied on. The
+disclosure lists response generation providers from recorded execution metadata,
+or says they are unknown. That list is response-wide and does not identify which
+attachments, if any, were sent to a provider. It does not show filenames, source
+URLs, attachment contents or per-file cost. Existing workflow details remain
+the source for step-level token and cost totals.
+
 Malformed TRACE scores and malformed control records are rejected by the shared
 `ResponseMetadataSchema` before they reach `projectResponseFootnote` (for
 example, scores outside `1..5` and empty control arrays). The projection keeps

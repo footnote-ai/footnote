@@ -12,6 +12,8 @@ paths:
                 - packages/contracts/src/web/schemas.ts#PostChatResponseSchema
                 - packages/contracts/src/web/schemas.ts#ChatAssistantIdentitySchema
                 - packages/contracts/src/web/schemas.ts#ResponseMetadataSchema
+                - packages/contracts/src/policy/types.ts#AttachmentActivity
+                - packages/contracts/src/web/schemas.ts#AttachmentActivitySchema
                 - packages/contracts/src/web/schemas.ts#PresentationMetadataSchema
                 - packages/contracts/src/policy/types.ts#PresentationMetadata
                 - packages/contracts/src/policy/types.ts#PresentationSettingsMetadata

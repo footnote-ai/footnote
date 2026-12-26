@@ -16,6 +16,7 @@ export type {
     SafetyTier,
     SafetyRuleId,
     Citation,
+    AttachmentActivity,
     ProvenanceAssessment,
     TraceAxisScore,
     PersonaExpressionStrength,

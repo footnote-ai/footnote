@@ -579,6 +579,73 @@ test('ResponseMetadataSchema remains tolerant for forward-compatible responses',
     assert.equal(parsed.success, true);
 });
 
+test('ResponseMetadataSchema validates content-free attachment activity', () => {
+    const activity = [
+        {
+            slot: 1,
+            mediaType: 'text/plain',
+            byteLength: 24,
+            outcome: 'text_read',
+            modelInputDisposition: 'truncated',
+        },
+        {
+            slot: 2,
+            mediaType: 'application/pdf',
+            outcome: 'not_read',
+            reason: 'unsupported_format',
+            modelInputDisposition: 'omitted',
+        },
+        {
+            slot: 8,
+            mediaType: 'application/octet-stream',
+            byteLength: 262144,
+            outcome: 'not_read',
+        },
+    ];
+    const parsed = ResponseMetadataSchema.safeParse({
+        ...baseMetadata,
+        attachmentActivity: activity,
+    });
+
+    assert.equal(parsed.success, true, JSON.stringify(parsed.error));
+    if (parsed.success) {
+        assert.deepEqual(parsed.data.attachmentActivity, activity);
+    }
+
+    for (const invalidActivity of [
+        [{ slot: 0, outcome: 'text_read' }],
+        [{ slot: 9, outcome: 'text_read' }],
+        [{ slot: 1, byteLength: -1, outcome: 'text_read' }],
+        [{ slot: 1, byteLength: 262145, outcome: 'text_read' }],
+        [{ slot: 1, byteLength: 1.5, outcome: 'text_read' }],
+        [{ slot: 1, mediaType: 'Text/Plain', outcome: 'text_read' }],
+        [
+            {
+                slot: 1,
+                mediaType: 'text/plain; charset=utf-8',
+                outcome: 'text_read',
+            },
+        ],
+        [
+            {
+                slot: 1,
+                mediaType: `text/${'a'.repeat(125)}`,
+                outcome: 'text_read',
+            },
+        ],
+        [{ slot: 1, outcome: 'unknown' }],
+        [{ slot: 1, outcome: 'text_read', extra: true }],
+    ]) {
+        assert.equal(
+            ResponseMetadataSchema.safeParse({
+                ...baseMetadata,
+                attachmentActivity: invalidActivity,
+            }).success,
+            false
+        );
+    }
+});
+
 test('ResponseMetadataSchema accepts presentation settings metadata', () => {
     const parsed = ResponseMetadataSchema.safeParse({
         ...baseMetadata,

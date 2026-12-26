@@ -259,6 +259,8 @@ paths:
                 - packages/contracts/src/web/types.ts#GetTraceResponse
                 - packages/contracts/src/web/types.ts#GetTraceStaleResponse
                 - packages/contracts/src/web/types.ts#TraceDisplayMetadata
+                - packages/contracts/src/policy/types.ts#AttachmentActivity
+                - packages/contracts/src/web/schemas.ts#AttachmentActivitySchema
             summary: Fetch a stored trace
             description: >
                 Return stored trace metadata by response ID. Malformed nested provenance fields are omitted and listed
