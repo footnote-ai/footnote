@@ -1300,20 +1300,21 @@ test('processMessage sends deterministic notices for unread and unsupported Disc
     );
 });
 
-test('processMessage omits attachment notices after ignored or enforced responses', async () => {
+test('processMessage suppresses ignored/enforced notices but reports unsupported terminal attachments', async () => {
     const processor = createProcessor();
     const processorAccess = processor as unknown as ProcessorPrivateAccess;
     const originalChatViaApi = botApi.chatViaApi;
     const originalSendMessage = ResponseHandler.prototype.sendMessage;
+    const originalAddReaction = ResponseHandler.prototype.addReaction;
     const originalStartTyping = ResponseHandler.prototype.startTyping;
     const originalStopTyping = ResponseHandler.prototype.stopTyping;
     const attachmentUrl =
-        'https://cdn.discordapp.com/attachments/123/486/notes.txt';
+        'https://cdn.discordapp.com/attachments/123/486/appendix.pdf';
     const sentMessages: string[] = [];
     const attachment = {
-        name: 'notes.txt',
+        name: 'appendix.pdf',
         url: attachmentUrl,
-        contentType: 'text/plain',
+        contentType: 'application/pdf',
     };
     const citations = [
         {
@@ -1343,6 +1344,7 @@ test('processMessage omits attachment notices after ignored or enforced response
                 citations,
             },
         },
+        { action: 'react', reaction: '👍', metadata: null },
     ];
     let responseIndex = 0;
 
@@ -1370,6 +1372,7 @@ test('processMessage omits attachment notices after ignored or enforced response
         sentMessages.push(content);
         return { id: 'sent-safety-response' } as never;
     }) as typeof ResponseHandler.prototype.sendMessage;
+    ResponseHandler.prototype.addReaction = async () => undefined;
     ResponseHandler.prototype.startTyping = async () => undefined;
     ResponseHandler.prototype.stopTyping = () => undefined;
 
@@ -1392,18 +1395,23 @@ test('processMessage omits attachment notices after ignored or enforced response
     try {
         await processor.processMessage(message, true, 'direct mention');
         await processor.processMessage(message, true, 'direct mention');
+        await processor.processMessage(message, true, 'direct mention');
     } finally {
         (botApi as { chatViaApi: typeof botApi.chatViaApi }).chatViaApi =
             originalChatViaApi;
         ResponseHandler.prototype.sendMessage = originalSendMessage;
+        ResponseHandler.prototype.addReaction = originalAddReaction;
         ResponseHandler.prototype.startTyping = originalStartTyping;
         ResponseHandler.prototype.stopTyping = originalStopTyping;
     }
 
-    assert.deepEqual(sentMessages, ["I can't help with that."]);
+    assert.deepEqual(sentMessages, [
+        "I can't help with that.",
+        'Attachment note: Discord attachment 1 could not be read: This attachment format is unsupported for text reading. Readable text formats are UTF-8 .txt, .md/.markdown, .csv/.tsv, .json/.jsonl/.ndjson, .yaml/.yml, .toml, .ini/.conf, .log, and .xml.',
+    ]);
 });
 
-test('getDiscordAttachmentNotice names unsupported video without response metadata', () => {
+test('getDiscordAttachmentNotice names unsupported attachments without response metadata', () => {
     const processor = createProcessor();
     const processorAccess = processor as unknown as ProcessorPrivateAccess;
     const notice = processorAccess.getDiscordAttachmentNotice(
@@ -1430,6 +1438,30 @@ test('getDiscordAttachmentNotice names unsupported video without response metada
 
     assert.match(notice ?? '', /Video attachments are unsupported/u);
     assert.match(notice ?? '', /Readable text formats are UTF-8/u);
+
+    const unsupportedTextNotice = processorAccess.getDiscordAttachmentNotice(
+        {
+            attachments: {
+                values: () => [
+                    {
+                        name: 'appendix.pdf',
+                        url: 'https://cdn.discordapp.com/attachments/123/458/appendix.pdf',
+                        contentType: 'application/pdf',
+                    },
+                ],
+            },
+        },
+        {
+            action: 'image',
+            imageRequest: { prompt: 'Draw a map.' },
+            metadata: null,
+        }
+    );
+    assert.match(
+        unsupportedTextNotice ?? '',
+        /Discord attachment 1 could not be read: This attachment format is unsupported for text reading\./u
+    );
+    assert.doesNotMatch(unsupportedTextNotice ?? '', /cdn\.discordapp\.com/u);
 });
 
 test('buildChatRequestFromMessage sends raw conversation without bot-side identity guard', async () => {

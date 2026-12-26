@@ -1528,6 +1528,63 @@ export const runBoundedReviewWorkflow = async (
                 projected.modelInputAttachmentDispositions,
         };
     };
+    const assessmentRequestFor = (
+        resultValues: Readonly<Record<string, Result>>
+    ) => {
+        const draft = readGenerationResult(resultValues.draft);
+        if (draft === undefined) return undefined;
+        const assessPrompt = composeAssessPrompt({
+            moduleIds: input.reviewModuleIds,
+            basePromptOverride:
+                input.reviewDecisionPrompt?.trim() ||
+                DEFAULT_REVIEW_DECISION_PROMPT,
+            personaExpressionGuidance: input.personaExpressionGuidance,
+        });
+        const evidence = readEvidenceEnvelope(resultValues.evidence);
+        const baseProjected = messagesFor(resultValues);
+        const assessmentMessages: RuntimeMessage[] = [
+            {
+                role: 'user',
+                content: buildAssessmentRetrievalContext(
+                    evidence,
+                    draft.citations ?? [],
+                    {
+                        query: baseProjected.request.search?.query,
+                        requested: draft.retrieval?.requested,
+                        used: draft.retrieval?.used,
+                        ...(draft.toolExecution?.toolName === 'web_search'
+                            ? {
+                                  toolExecution: {
+                                      status: draft.toolExecution.status,
+                                  },
+                              }
+                            : {}),
+                    }
+                ),
+            },
+            { role: 'assistant', content: draft.text },
+            { role: 'system', content: assessPrompt.prompt },
+        ];
+        const projected = messagesFor(
+            resultValues,
+            assessmentMessages,
+            assessmentModelInputBudget
+        );
+        const request: GenerationRequest = {
+            ...projected.request,
+            search: undefined,
+            maxOutputTokens: DEFAULT_WORKFLOW_ASSESSMENT_MAX_OUTPUT_TOKENS,
+            reasoningEffort: 'low',
+            verbosity: 'low',
+        };
+        return {
+            draft,
+            projected,
+            evidence,
+            assessPrompt,
+            request,
+        };
+    };
     const condensationFor = (
         resultValues: Readonly<Record<string, Result>>,
         approvedDecision?: ReviewDecision
@@ -2590,8 +2647,6 @@ export const runBoundedReviewWorkflow = async (
             additionalMessages.push(...handoffMessages);
         }
         const projected = messagesFor(handlerInput.results, additionalMessages);
-        responseModelInputAttachmentDispositions =
-            projected.modelInputAttachmentDispositions;
         const nativeSearchQuery = projected.request.search?.query;
         let request = projected.request;
         if (searchRecovery) {
@@ -2969,6 +3024,8 @@ export const runBoundedReviewWorkflow = async (
                 metadata,
             };
         }
+        responseModelInputAttachmentDispositions =
+            projected.modelInputAttachmentDispositions;
         return {
             status: 'succeeded',
             outcome: 'generated',
@@ -2984,10 +3041,6 @@ export const runBoundedReviewWorkflow = async (
         handlerInput: StepHandlerInput<RunBoundedReviewWorkflowInput>
     ): Promise<AttemptResult> => {
         const work = condensationFor(handlerInput.results);
-        if (work !== undefined) {
-            responseModelInputAttachmentDispositions =
-                work.modelInputAttachmentDispositions;
-        }
         const voice = realtimeWorkflowScope();
         if (work === undefined || voice === undefined) {
             return {
@@ -3413,6 +3466,8 @@ export const runBoundedReviewWorkflow = async (
                 generationResult.text
             ),
         });
+        responseModelInputAttachmentDispositions =
+            work.modelInputAttachmentDispositions;
         return {
             status: 'succeeded',
             outcome: 'condensed',
@@ -4297,8 +4352,8 @@ export const runBoundedReviewWorkflow = async (
     const assessHandler = async (
         handlerInput: StepHandlerInput<RunBoundedReviewWorkflowInput>
     ): Promise<AttemptResult> => {
-        const draft = readGenerationResult(handlerInput.results.draft);
-        if (draft === undefined) {
+        const assessment = assessmentRequestFor(handlerInput.results);
+        if (assessment === undefined) {
             return {
                 status: 'failed',
                 errorCode: 'missing_draft',
@@ -4311,52 +4366,8 @@ export const runBoundedReviewWorkflow = async (
                 }),
             };
         }
-        const assessPrompt = composeAssessPrompt({
-            moduleIds: input.reviewModuleIds,
-            basePromptOverride:
-                input.reviewDecisionPrompt?.trim() ||
-                DEFAULT_REVIEW_DECISION_PROMPT,
-            personaExpressionGuidance: input.personaExpressionGuidance,
-        });
-        const evidence = readEvidenceEnvelope(handlerInput.results.evidence);
-        const baseProjected = messagesFor(handlerInput.results);
-        const assessmentMessages: RuntimeMessage[] = [
-            {
-                role: 'user',
-                content: buildAssessmentRetrievalContext(
-                    evidence,
-                    draft.citations ?? [],
-                    {
-                        query: baseProjected.request.search?.query,
-                        requested: draft.retrieval?.requested,
-                        used: draft.retrieval?.used,
-                        ...(draft.toolExecution?.toolName === 'web_search'
-                            ? {
-                                  toolExecution: {
-                                      status: draft.toolExecution.status,
-                                  },
-                              }
-                            : {}),
-                    }
-                ),
-            },
-            { role: 'assistant', content: draft.text },
-            { role: 'system', content: assessPrompt.prompt },
-        ];
-        const projected = messagesFor(
-            handlerInput.results,
-            assessmentMessages,
-            assessmentModelInputBudget
-        );
-        const request: GenerationRequest = {
-            ...projected.request,
-            // Assessment decides whether search is warranted; it must not
-            // execute inherited provider-native search hints itself.
-            search: undefined,
-            maxOutputTokens: DEFAULT_WORKFLOW_ASSESSMENT_MAX_OUTPUT_TOKENS,
-            reasoningEffort: 'low',
-            verbosity: 'low',
-        };
+        const { request, draft, projected, evidence, assessPrompt } =
+            assessment;
         const bounded = boundGenerationRequestToWorkflowBudget({
             request,
             totalTokens: handlerInput.execution.totalTokens,
@@ -4716,31 +4727,11 @@ export const runBoundedReviewWorkflow = async (
             };
         }
         if (step === 'generate' || step === 'assess') {
-            const projected = messagesFor(handlerInput.results);
             const request =
                 step === 'assess'
-                    ? {
-                          ...projected.request,
-                          messages: [
-                              ...projected.messages,
-                              {
-                                  role: 'assistant' as const,
-                                  content:
-                                      readGenerationResult(
-                                          handlerInput.results.draft
-                                      )?.text ?? '',
-                              },
-                              {
-                                  role: 'system' as const,
-                                  content:
-                                      input.reviewDecisionPrompt?.trim() ||
-                                      DEFAULT_REVIEW_DECISION_PROMPT,
-                              },
-                          ],
-                          maxOutputTokens:
-                              DEFAULT_WORKFLOW_ASSESSMENT_MAX_OUTPUT_TOKENS,
-                      }
-                    : projected.request;
+                    ? assessmentRequestFor(handlerInput.results)?.request
+                    : messagesFor(handlerInput.results).request;
+            if (request === undefined) return undefined;
             if (step === 'generate') {
                 const presentationResult = readAs<PresentationWorkflowResult>(
                     handlerInput.results.presentation

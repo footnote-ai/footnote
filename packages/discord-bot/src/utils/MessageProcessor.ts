@@ -93,6 +93,49 @@ type ChatImageAction = {
  */
 type SafetyResponseBehavior = 'block' | 'safe_response' | 'redirect' | 'review';
 
+const SUPPORTED_TEXT_ATTACHMENT_EXTENSIONS = new Set([
+    'txt',
+    'md',
+    'markdown',
+    'csv',
+    'tsv',
+    'json',
+    'jsonl',
+    'ndjson',
+    'yaml',
+    'yml',
+    'toml',
+    'ini',
+    'conf',
+    'log',
+    'xml',
+]);
+const SUPPORTED_TEXT_ATTACHMENT_CONTENT_TYPES = new Set([
+    'text/plain',
+    'text/markdown',
+    'text/csv',
+    'text/tab-separated-values',
+    'text/yaml',
+    'application/yaml',
+    'application/x-yaml',
+    'application/json',
+    'application/x-ndjson',
+    'application/xml',
+    'text/xml',
+]);
+const IMAGE_ATTACHMENT_EXTENSIONS = new Set([
+    'avif',
+    'bmp',
+    'gif',
+    'heic',
+    'jpeg',
+    'jpg',
+    'png',
+    'tif',
+    'tiff',
+    'webp',
+]);
+
 /**
  * Decision result from pre-send safety evaluation.
  *
@@ -614,16 +657,20 @@ export class MessageProcessor {
             return `${citation.title.replace(' (not read)', '')} could not be read: ${reason ?? 'the file scan failed.'}`;
         });
 
-        // Keep the video acknowledgement deterministic even when the backend
-        // chooses an action without response metadata (for example, ignore).
+        // Keep unsupported-format notices deterministic without backend metadata.
         messageAttachments.forEach((attachment, index) => {
-            const extension = attachment.name
-                ?.trim()
-                .toLowerCase()
-                .split('.')
-                .at(-1);
+            const nameParts = attachment.name?.trim().toLowerCase().split('.');
+            const extension =
+                nameParts !== undefined && nameParts.length > 1
+                    ? nameParts.at(-1)
+                    : undefined;
+            const contentType =
+                attachment.contentType
+                    ?.split(';', 1)[0]
+                    ?.trim()
+                    .toLowerCase() ?? '';
             const isVideo =
-                attachment.contentType?.toLowerCase().startsWith('video/') ||
+                contentType.startsWith('video/') ||
                 [
                     'avi',
                     'm4v',
@@ -635,9 +682,22 @@ export class MessageProcessor {
                     'webm',
                     'wmv',
                 ].includes(extension ?? '');
-            if (isVideo && !unreadSlots.has(index + 1)) {
+            if (unreadSlots.has(index + 1)) return;
+            if (isVideo) {
                 notices.push(
                     `Discord attachment ${index + 1} could not be read: Video attachments are unsupported.`
+                );
+                return;
+            }
+            const isImage =
+                contentType.startsWith('image/') ||
+                IMAGE_ATTACHMENT_EXTENSIONS.has(extension ?? '');
+            const isSupportedText =
+                SUPPORTED_TEXT_ATTACHMENT_EXTENSIONS.has(extension ?? '') ||
+                SUPPORTED_TEXT_ATTACHMENT_CONTENT_TYPES.has(contentType);
+            if (!isImage && !isSupportedText && (extension || contentType)) {
+                notices.push(
+                    `Discord attachment ${index + 1} could not be read: This attachment format is unsupported for text reading.`
                 );
             }
         });

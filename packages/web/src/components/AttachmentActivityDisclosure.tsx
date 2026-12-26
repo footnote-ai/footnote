@@ -100,19 +100,32 @@ export const getGenerationProviderDisclosure = (
         const normalized = provider?.trim();
         if (normalized) requestedProviders.add(normalized);
     };
+    const generationStepKinds = new Set([
+        'generate',
+        'assess',
+        'revise',
+        'condense',
+        'presentation',
+    ]);
+
+    for (const step of metadata?.workflow?.steps ?? []) {
+        if (!generationStepKinds.has(step.stepKind)) continue;
+        for (const attempt of step.attempts ?? []) {
+            addProvider(attempt.requestedProvider);
+        }
+    }
 
     if (metadata?.execution !== undefined) {
         for (const event of metadata.execution) {
             if (event.kind !== 'generation') continue;
-            addProvider(event.provider);
             const observedProvider =
                 event.upstreamAttribution?.inferenceProvider?.trim();
             if (observedProvider) observedProviders.add(observedProvider);
         }
     } else {
         for (const step of metadata?.workflow?.steps ?? []) {
+            if (!generationStepKinds.has(step.stepKind)) continue;
             for (const attempt of step.attempts ?? []) {
-                addProvider(attempt.requestedProvider);
                 const observedProvider = attempt.actualProvider?.trim();
                 if (observedProvider) observedProviders.add(observedProvider);
             }

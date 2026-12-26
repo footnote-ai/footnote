@@ -21,9 +21,29 @@ const workflowWithProviderAttempt = {
     workflowName: 'Attachment disclosure test',
     status: 'completed',
     terminationReason: 'goal_satisfied',
-    stepCount: 1,
-    maxSteps: 1,
+    stepCount: 2,
+    maxSteps: 2,
     steps: [
+        {
+            stepId: 'plan-1',
+            attempt: 1,
+            stepKind: 'plan',
+            startedAt: '2026-12-26T00:00:00.000Z',
+            finishedAt: '2026-12-26T00:00:00.500Z',
+            durationMs: 500,
+            outcome: { status: 'executed', summary: 'Planned.' },
+            attempts: [
+                {
+                    attempt: 1,
+                    status: 'succeeded',
+                    startedAt: '2026-12-26T00:00:00.000Z',
+                    finishedAt: '2026-12-26T00:00:00.500Z',
+                    durationMs: 500,
+                    requestedProvider: 'planner-provider',
+                    actualProvider: 'planner-provider',
+                },
+            ],
+        },
         {
             stepId: 'generate-1',
             attempt: 1,
@@ -146,6 +166,7 @@ test('renders per-attachment outcomes, normalized facts, and model-input disposi
                         },
                     },
                 ],
+                workflow: workflowWithProviderAttempt,
             })}
         />
     );
@@ -173,7 +194,7 @@ test('renders per-attachment outcomes, normalized facts, and model-input disposi
         'Text omitted from model input',
         'Not applicable',
         'Unknown',
-        'Requested: provider-a',
+        'Requested: requested-provider',
         'Observed: provider-b',
         'does not establish what the model read or relied on',
         'does not identify which attachments, if any, were sent to a provider',
@@ -198,7 +219,7 @@ test('labels unavailable provider metadata as unknown', () => {
     assert.match(markup, /Observed: Unknown \(not recorded\)/u);
 });
 
-test('falls back to distinct workflow requested and observed providers only when execution is absent', () => {
+test('uses request-side workflow providers and excludes planner providers', () => {
     assert.deepEqual(
         getGenerationProviderDisclosure({
             workflow: workflowWithProviderAttempt,
@@ -213,7 +234,26 @@ test('falls back to distinct workflow requested and observed providers only when
             execution: [],
             workflow: workflowWithProviderAttempt,
         }),
-        { requested: [], observed: [] }
+        { requested: ['requested-provider'], observed: [] }
+    );
+    assert.deepEqual(
+        getGenerationProviderDisclosure({
+            execution: [
+                {
+                    kind: 'generation',
+                    status: 'executed',
+                    provider: 'effective-provider',
+                    upstreamAttribution: {
+                        inferenceProvider: 'observed-provider',
+                    },
+                },
+            ],
+            workflow: workflowWithProviderAttempt,
+        }),
+        {
+            requested: ['requested-provider'],
+            observed: ['observed-provider'],
+        }
     );
 
     const markup = renderToStaticMarkup(
