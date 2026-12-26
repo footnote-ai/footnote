@@ -1163,7 +1163,7 @@ test('buildChatRequestFromMessage forwards attachments for backend context integ
     ]);
 });
 
-test('processMessage sends an explicit notice for an unread Discord text attachment', async () => {
+test('processMessage sends deterministic notices for unread and unsupported Discord attachments', async () => {
     const processor = createProcessor();
     const processorAccess = processor as unknown as ProcessorPrivateAccess;
     const originalChatViaApi = botApi.chatViaApi;
@@ -1172,6 +1172,8 @@ test('processMessage sends an explicit notice for an unread Discord text attachm
     const originalStopTyping = ResponseHandler.prototype.stopTyping;
     const attachmentUrl =
         'https://cdn.discordapp.com/attachments/123/457/meeting-notes.txt';
+    const unsupportedAttachmentUrl =
+        'https://cdn.discordapp.com/attachments/123/458/appendix.pdf';
     const sentMessages: string[] = [];
 
     processorAccess.checkRateLimits = async () => ({ allowed: true });
@@ -1195,6 +1197,11 @@ test('processMessage sends an explicit notice for an unread Discord text attachm
         url: attachmentUrl,
         contentType: 'text/plain',
     };
+    const unsupportedAttachment = {
+        name: 'appendix.pdf',
+        url: unsupportedAttachmentUrl,
+        contentType: 'application/pdf',
+    };
     const responseMetadata = {
         ...createMetadata(),
         citations: [
@@ -1206,6 +1213,12 @@ test('processMessage sends an explicit notice for an unread Discord text attachm
             },
             {
                 title: 'Discord attachment 2 (not read)',
+                url: unsupportedAttachmentUrl,
+                snippet:
+                    'Could not read: This attachment format is unsupported for text reading.',
+            },
+            {
+                title: 'Discord attachment 3 (not read)',
                 url: 'https://cdn.discordapp.com/attachments/123/999/other.mp4',
                 snippet:
                     'Could not read: The text attachment could not be downloaded.',
@@ -1234,11 +1247,12 @@ test('processMessage sends an explicit notice for an unread Discord text attachm
         channelId: 'channel-1',
         guildId: 'guild-1',
         attachments: {
-            size: 1,
+            size: 2,
             map: (callback: (attachment: unknown) => unknown) => [
                 callback(discordAttachment),
+                callback(unsupportedAttachment),
             ],
-            values: () => [discordAttachment],
+            values: () => [discordAttachment, unsupportedAttachment],
         },
     } as never;
 
@@ -1253,7 +1267,7 @@ test('processMessage sends an explicit notice for an unread Discord text attachm
     }
 
     assert.deepEqual(sentMessages, [
-        'Attachment note: Discord attachment 1 could not be read: The text attachment could not be downloaded. Readable text formats are UTF-8 .txt, .md/.markdown, .csv/.tsv, .json/.jsonl/.ndjson, .yaml/.yml, .toml, .ini/.conf, .log, and .xml.',
+        'Attachment note: Discord attachment 1 could not be read: The text attachment could not be downloaded. Discord attachment 2 could not be read: This attachment format is unsupported for text reading. Readable text formats are UTF-8 .txt, .md/.markdown, .csv/.tsv, .json/.jsonl/.ndjson, .yaml/.yml, .toml, .ini/.conf, .log, and .xml.',
     ]);
 });
 

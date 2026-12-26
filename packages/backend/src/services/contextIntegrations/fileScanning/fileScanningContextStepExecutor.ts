@@ -47,6 +47,7 @@ type CreateFileScanningContextStepExecutorOptions = {
     imageContextStore?: ConversationImageContextStore;
     logger: FileScanningExecutorLogger;
     discordTextAttachmentLimits: DiscordTextAttachmentReadLimits;
+    discordAttachmentReadAuthorization?: 'trusted-service';
     textAttachmentFetcher?: typeof fetch;
 };
 
@@ -57,6 +58,7 @@ export const createFileScanningContextStepExecutor = ({
     imageContextStore,
     logger,
     discordTextAttachmentLimits,
+    discordAttachmentReadAuthorization,
     textAttachmentFetcher = fetch,
 }: CreateFileScanningContextStepExecutorOptions): ContextStepExecutor => {
     const execute: ContextStepExecutor = async (
@@ -119,17 +121,26 @@ export const createFileScanningContextStepExecutor = ({
         );
         const hasDiscordNonImageAttachments =
             isDiscordSurface && nonImageAttachments.length > 0;
-        const discordTextResults = isDiscordSurface
+        const discordTextAttachmentReadOptions =
+            isDiscordSurface &&
+            discordAttachmentReadAuthorization === 'trusted-service'
+                ? {
+                      fetcher: textAttachmentFetcher,
+                      limits: discordTextAttachmentLimits,
+                      authorization: discordAttachmentReadAuthorization,
+                      signal: input.signal,
+                  }
+                : undefined;
+        const canReadDiscordTextAttachments =
+            discordTextAttachmentReadOptions !== undefined;
+        const discordTextResults = discordTextAttachmentReadOptions
             ? await readDiscordTextAttachments(
                   nonImageAttachments.map((attachment, index) => ({
                       index: index + 1,
                       url: attachment.url,
                       contentType: attachment.contentType,
                   })),
-                  {
-                      fetcher: textAttachmentFetcher,
-                      limits: discordTextAttachmentLimits,
-                  }
+                  discordTextAttachmentReadOptions
               )
             : [];
         const discordTextResultsByAttachment = new Map<
@@ -271,7 +282,7 @@ export const createFileScanningContextStepExecutor = ({
                 continue;
             }
 
-            if (isDiscordSurface) {
+            if (canReadDiscordTextAttachments) {
                 const discordTextResult =
                     discordTextResultsByAttachment.get(attachment);
                 if (!discordTextResult) {

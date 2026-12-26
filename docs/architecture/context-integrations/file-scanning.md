@@ -10,15 +10,19 @@ grounding signals before generation. It is advisory and fail-open.
 `file_scan` currently handles:
 
 - image attachments (via backend image-description task service)
-- eligible Discord text attachments (read as untrusted context evidence)
+- eligible Discord text attachments (read as untrusted context evidence only
+  on backend-authenticated trusted-service requests)
 - non-image attachments (as typed attachment context metadata)
 
 It does not grant terminal authority or policy authority.
 
 ## Discord text attachments
 
-Text reads run only for Discord-surface requests. The backend fetches HTTPS
-URLs from `cdn.discordapp.com` or `media.discordapp.net`; redirects are
+Text reads run only when the parsed surface is Discord and the backend has
+authenticated the caller as a trusted service. The surface value alone does
+not authorize a CDN read. This authority is derived by the backend and stays
+outside the request body and serialized workflow state. The backend fetches
+HTTPS URLs from `cdn.discordapp.com` or `media.discordapp.net`; redirects are
 rejected. Files must use a supported text extension or text MIME type, decode
 as strict UTF-8, and contain no unsupported control characters. The supported
 extensions are `.txt`, `.md`, `.markdown`, `.csv`, `.tsv`, `.json`, `.jsonl`,

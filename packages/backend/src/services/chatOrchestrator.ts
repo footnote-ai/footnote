@@ -884,6 +884,8 @@ export const createChatOrchestrator = ({
         context?: {
             advisoryUserMemories?: readonly string[];
             signal?: AbortSignal;
+            /** Backend-derived capability; request surface alone never grants CDN reads. */
+            discordAttachmentReadAuthorization?: 'trusted-service';
             realtimeContext?: RealtimeConversationSnapshot['context'];
             voiceAnswerTokenLimit?: number;
             persona?: ResolvedVoicePersona;
@@ -1332,6 +1334,8 @@ export const createChatOrchestrator = ({
                 discordTextAttachmentLimits:
                     runtimeConfig.chatWorkflow.contextIntegrations
                         .discordTextAttachments,
+                discordAttachmentReadAuthorization:
+                    context?.discordAttachmentReadAuthorization,
             });
         const reverseImageSearchProviderMode =
             runtimeConfig.chatWorkflow.contextIntegrations.reverseImageSearch

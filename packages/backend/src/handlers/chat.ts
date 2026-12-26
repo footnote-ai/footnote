@@ -453,9 +453,18 @@ const createChatHandler = ({
             );
 
             // From here on, the request is fully normalized and can delegate to the shared workflow.
+            // `surface` describes transport shape; only verified service auth grants CDN fetch authority.
+            const discordAttachmentReadAuthorization =
+                parsedRequestResult.data.surface === 'discord' &&
+                authContext.serviceAuth.isTrustedService
+                    ? ('trusted-service' as const)
+                    : undefined;
             const chatResponse = await chatOrchestrator.runChat(chatRequest, {
                 advisoryUserMemories: memoryContext.memories,
                 signal: requestAbortController.signal,
+                ...(discordAttachmentReadAuthorization !== undefined && {
+                    discordAttachmentReadAuthorization,
+                }),
             });
             // A disconnected client suppresses delivery; work that could not stop keeps its observed outcome.
             requestAbortController.signal.throwIfAborted();

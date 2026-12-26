@@ -344,6 +344,131 @@ test('ordinary Discord chat accepts a user ID in its surface context', async () 
     }
 });
 
+test('Discord text attachment reads require trusted service provenance', async () => {
+    const env = process.env as MutableEnv;
+    const previousTraceToken = env.TRACE_API_TOKEN;
+    const previousAgentToken = env.AGENT_API_TOKEN;
+    const previousReflectServiceToken = env.REFLECT_SERVICE_TOKEN;
+    const previousTurnstileSecret = env.TURNSTILE_SECRET_KEY;
+    const previousTurnstileSite = env.TURNSTILE_SITE_KEY;
+    const originalFetch = globalThis.fetch;
+    const attachmentUrl =
+        'https://cdn.discordapp.com/attachments/123/499/meeting-notes.txt';
+    const attachmentText = 'Synthetic trusted attachment content.';
+    let attachmentFetchCalls = 0;
+    const generationRequests: GenerationRequest[] = [];
+
+    env.TRACE_API_TOKEN = 'trace-secret';
+    delete env.AGENT_API_TOKEN;
+    delete env.REFLECT_SERVICE_TOKEN;
+    delete env.TURNSTILE_SECRET_KEY;
+    delete env.TURNSTILE_SITE_KEY;
+    globalThis.fetch = async (input, init) => {
+        const requestedUrl =
+            input instanceof URL
+                ? input
+                : new URL(typeof input === 'string' ? input : input.url);
+        if (requestedUrl.hostname === 'cdn.discordapp.com') {
+            attachmentFetchCalls += 1;
+            return new Response(attachmentText, {
+                headers: { 'content-type': 'text/plain; charset=utf-8' },
+            });
+        }
+        return originalFetch(input, init);
+    };
+
+    const server = await createTestServer({
+        onGenerationRequest: (request) => generationRequests.push(request),
+    });
+    const body = JSON.stringify(
+        createChatRequest({
+            surface: 'discord',
+            attachments: [
+                {
+                    kind: 'file',
+                    url: attachmentUrl,
+                    contentType: 'text/plain',
+                },
+            ],
+        })
+    );
+
+    try {
+        const publicResponse = await originalFetch(`${server.url}/api/chat`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body,
+        });
+        assert.equal(publicResponse.status, 200);
+        assert.equal(attachmentFetchCalls, 0);
+        assert.equal(
+            generationRequests.some((request) =>
+                JSON.stringify(request.messages).includes(attachmentText)
+            ),
+            false
+        );
+
+        const trustedResponse = await originalFetch(`${server.url}/api/chat`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-Trace-Token': 'trace-secret',
+            },
+            body,
+        });
+        assert.equal(trustedResponse.status, 200);
+        assert.equal(attachmentFetchCalls, 1);
+        assert.equal(
+            generationRequests.some((request) =>
+                JSON.stringify(request.messages).includes(attachmentText)
+            ),
+            true
+        );
+
+        const trustedWebResponse = await originalFetch(
+            `${server.url}/api/chat`,
+            {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-Trace-Token': 'trace-secret',
+                },
+                body: JSON.stringify(
+                    createChatRequest({
+                        surface: 'web',
+                        trigger: { kind: 'submit' },
+                        attachments: [
+                            {
+                                kind: 'file',
+                                url: attachmentUrl,
+                                contentType: 'text/plain',
+                            },
+                        ],
+                    })
+                ),
+            }
+        );
+        assert.equal(trustedWebResponse.status, 200);
+        assert.equal(attachmentFetchCalls, 1);
+    } finally {
+        globalThis.fetch = originalFetch;
+        await server.close();
+        if (previousTraceToken === undefined) delete env.TRACE_API_TOKEN;
+        else env.TRACE_API_TOKEN = previousTraceToken;
+        if (previousAgentToken === undefined) delete env.AGENT_API_TOKEN;
+        else env.AGENT_API_TOKEN = previousAgentToken;
+        if (previousReflectServiceToken === undefined)
+            delete env.REFLECT_SERVICE_TOKEN;
+        else env.REFLECT_SERVICE_TOKEN = previousReflectServiceToken;
+        restoreTurnstileEnv(
+            env,
+            'TURNSTILE_SECRET_KEY',
+            previousTurnstileSecret
+        );
+        restoreTurnstileEnv(env, 'TURNSTILE_SITE_KEY', previousTurnstileSite);
+    }
+});
+
 test('chat cancellation reaches provider generation after the client disconnects', async () => {
     const env = process.env as MutableEnv;
     const previousTraceToken = env.TRACE_API_TOKEN;
