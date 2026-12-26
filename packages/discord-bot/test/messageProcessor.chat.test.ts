@@ -1121,11 +1121,13 @@ test('buildChatRequestFromMessage forwards attachments for backend context integ
                         id: 'attachment-image',
                         url: 'https://example.com/screenshot.png',
                         contentType: 'image/png',
+                        size: 1_300,
                     }),
                     callback({
                         id: 'attachment-file',
                         url: 'https://example.com/spec.pdf',
                         contentType: 'application/pdf',
+                        size: 300_000,
                     }),
                 ],
             },
@@ -1154,11 +1156,13 @@ test('buildChatRequestFromMessage forwards attachments for backend context integ
             kind: 'image',
             url: 'https://example.com/screenshot.png',
             contentType: 'image/png',
+            size: 1_300,
         },
         {
             kind: 'file',
             url: 'https://example.com/spec.pdf',
             contentType: 'application/pdf',
+            size: 300_000,
         },
     ]);
 });

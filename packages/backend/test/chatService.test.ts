@@ -1629,12 +1629,38 @@ test('runChatMessages reports context-step evidence as retrieval used', async ()
 test('Discord file-scan citations stay content-free through response and trace metadata', async () => {
     const attachmentUrl =
         'https://cdn.discordapp.com/attachments/123/594/meeting-notes.txt?ex=synthetic-exp&is=synthetic-issue&hm=synthetic-signature';
+    const videoAttachmentUrl =
+        'https://cdn.discordapp.com/attachments/123/595/clip.mp4?hm=synthetic-video-signature';
+    const failedTextAttachmentUrl =
+        'https://cdn.discordapp.com/attachments/123/596/broken.txt?hm=synthetic-failed-signature';
+    const imageAttachmentUrl =
+        'https://cdn.discordapp.com/attachments/123/597/diagram.png?hm=synthetic-image-signature';
     const fileScanExecutor = createFileScanningContextStepExecutor({
+        imageDescriptionTaskService: {
+            runImageDescriptionTask: async () => ({
+                task: 'image_description',
+                result: {
+                    description: 'Synthetic image description.',
+                    model: 'synthetic-image-model',
+                    usage: {
+                        inputTokens: 1,
+                        outputTokens: 1,
+                        totalTokens: 2,
+                    },
+                    costs: { input: 0, output: 0, total: 0 },
+                },
+            }),
+        },
         logger: { warn: () => undefined },
         discordTextAttachmentLimits: buildServiceSections({}, () => undefined)
             .chatWorkflow.contextIntegrations.discordTextAttachments,
         discordAttachmentReadAuthorization: 'trusted-service',
-        textAttachmentFetcher: async () => new Response('Synthetic note text.'),
+        textAttachmentFetcher: async (url) => {
+            if (String(url).includes('/596/')) {
+                throw new Error('synthetic attachment download failure');
+            }
+            return new Response('Synthetic note text.');
+        },
     });
     const fileScanResult = await fileScanExecutor({
         request: {
@@ -1649,6 +1675,21 @@ test('Discord file-scan citations stay content-free through response and trace m
                         kind: 'file',
                         url: attachmentUrl,
                         contentType: 'text/plain',
+                    },
+                    {
+                        kind: 'file',
+                        url: videoAttachmentUrl,
+                        contentType: 'video/mp4',
+                    },
+                    {
+                        kind: 'file',
+                        url: failedTextAttachmentUrl,
+                        contentType: 'text/plain',
+                    },
+                    {
+                        kind: 'image',
+                        url: imageAttachmentUrl,
+                        contentType: 'image/png',
                     },
                 ],
             },
@@ -1689,23 +1730,77 @@ test('Discord file-scan citations stay content-free through response and trace m
                 workflowName: 'message_reviewed',
                 status: 'completed',
                 terminationReason: 'goal_satisfied',
-                stepCount: 1,
+                stepCount: 0,
                 maxSteps: 8,
                 steps: [],
             },
             contextStepResults: [fileScanResult],
+            modelInputAttachmentDispositions: [
+                { slot: 1, modelInputDisposition: 'omitted' },
+            ],
         }),
     });
 
     const response = await chatService.runChatMessages({
         messages: [{ role: 'user', content: 'Summarize the synthetic note.' }],
         conversationSnapshot: 'Summarize the synthetic note.',
+        attachmentActivityMetadata: [
+            {
+                slot: 1,
+                contentType: 'TEXT/PLAIN; charset=utf-8',
+                size: 19,
+            },
+            {
+                slot: 2,
+                contentType: 'VIDEO/MP4; codecs=synthetic',
+                size: 300_000,
+            },
+            { slot: 3, contentType: 'text/plain', size: 400_000 },
+            { slot: 4, contentType: 'image/png', size: 2_048 },
+        ],
     });
 
     assert.deepEqual(
         response.metadata.citations.map(({ url }) => url),
-        ['urn:footnote:attachment:discord:1']
+        [
+            'urn:footnote:attachment:discord:1',
+            'urn:footnote:attachment:discord:2',
+            'urn:footnote:attachment:discord:3',
+            'urn:footnote:attachment:discord:4',
+        ]
     );
+    assert.deepEqual(response.metadata.attachmentActivity, [
+        {
+            slot: 1,
+            mediaType: 'text/plain',
+            byteLength: 19,
+            outcome: 'text_read',
+            modelInputDisposition: 'omitted',
+        },
+        {
+            slot: 2,
+            mediaType: 'video/mp4',
+            byteLength: 300_000,
+            outcome: 'not_read',
+            reason: 'unsupported_format',
+            modelInputDisposition: 'not_applicable',
+        },
+        {
+            slot: 3,
+            mediaType: 'text/plain',
+            byteLength: 400_000,
+            outcome: 'processing_failed',
+            reason: 'download_failed',
+            modelInputDisposition: 'not_applicable',
+        },
+        {
+            slot: 4,
+            mediaType: 'image/png',
+            byteLength: 2_048,
+            outcome: 'image_described',
+            modelInputDisposition: 'not_applicable',
+        },
+    ]);
     assert.ok(storedMetadata);
     const traceDisplay = projectTraceMetadataForDisplay(
         storedMetadata,
@@ -1713,15 +1808,41 @@ test('Discord file-scan citations stay content-free through response and trace m
     );
     assert.deepEqual(
         traceDisplay?.citations.map(({ url }) => url),
-        ['urn:footnote:attachment:discord:1']
+        [
+            'urn:footnote:attachment:discord:1',
+            'urn:footnote:attachment:discord:2',
+            'urn:footnote:attachment:discord:3',
+            'urn:footnote:attachment:discord:4',
+        ]
     );
+    assert.deepEqual(
+        traceDisplay?.attachmentActivity,
+        response.metadata.attachmentActivity
+    );
+    assert.doesNotThrow(() => ResponseMetadataSchema.parse(response.metadata));
     for (const value of [
         JSON.stringify(response.metadata),
         JSON.stringify(storedMetadata),
         JSON.stringify(traceDisplay),
     ]) {
         assert.equal(value.includes(attachmentUrl), false);
-        assert.doesNotMatch(value, /synthetic-(?:exp|issue|signature)/u);
+        assert.equal(value.includes(videoAttachmentUrl), false);
+        assert.equal(value.includes(failedTextAttachmentUrl), false);
+        assert.equal(value.includes(imageAttachmentUrl), false);
+        for (const attachmentName of [
+            'meeting-notes.txt',
+            'clip.mp4',
+            'broken.txt',
+            'diagram.png',
+        ]) {
+            assert.equal(value.includes(attachmentName), false);
+        }
+        assert.doesNotMatch(
+            value,
+            /synthetic-(?:exp|issue|signature|video-signature|failed-signature|image-signature)/u
+        );
+        assert.equal(value.includes('Synthetic note text.'), false);
+        assert.equal(value.includes('Synthetic image description.'), false);
     }
 });
 

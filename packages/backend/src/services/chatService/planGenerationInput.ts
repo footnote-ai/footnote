@@ -47,6 +47,19 @@ export type PlanGenerationInputResult = {
     conversationSnapshot: string;
 };
 
+export const toConversationSnapshotRequest = (request: PostChatRequest) =>
+    request.surface === 'discord' && request.attachments !== undefined
+        ? {
+              ...request,
+              // The live request retains source URLs for execution. Snapshots
+              // retain only content-free attachment slots and kinds.
+              attachments: request.attachments.map(({ kind }, index) => ({
+                  slot: index + 1,
+                  kind,
+              })),
+          }
+        : request;
+
 export const assemblePlanGenerationInput = (
     input: PlanGenerationInputParams
 ): PlanGenerationInputResult => {
@@ -65,7 +78,7 @@ export const assemblePlanGenerationInput = (
     ];
 
     const conversationSnapshot = JSON.stringify({
-        request: input.normalizedRequest,
+        request: toConversationSnapshotRequest(input.normalizedRequest),
         planner: {
             action: input.executionPlan.action,
             modality: input.executionPlan.modality,

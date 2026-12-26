@@ -107,7 +107,10 @@ import {
     runDeterministicEvaluator,
     type EvaluatorExecutionContext,
 } from './chatOrchestrator/evaluatorCoordination.js';
-import { assemblePlanGenerationInput } from './chatService/planGenerationInput.js';
+import {
+    assemblePlanGenerationInput,
+    toConversationSnapshotRequest,
+} from './chatService/planGenerationInput.js';
 import { classifyPlanContinuation } from './chatService/planContinuation.js';
 import {
     resolveChatParticipation,
@@ -1746,7 +1749,7 @@ export const createChatOrchestrator = ({
             ...normalizedConversation,
         ];
         const baseConversationSnapshot = JSON.stringify({
-            request: normalizedRequest,
+            request: toConversationSnapshotRequest(normalizedRequest),
             executionContract: {
                 policyId: resolvedExecutionContract.policyId,
                 policyVersion: resolvedExecutionContract.policyVersion,
@@ -1757,6 +1760,23 @@ export const createChatOrchestrator = ({
             messages: baseConversationMessages,
             conversationSnapshot: baseConversationSnapshot,
             contextEnvelope,
+            ...(normalizedRequest.surface === 'discord' &&
+                normalizedRequest.attachments !== undefined && {
+                    attachmentActivityMetadata:
+                        normalizedRequest.attachments.map(
+                            (attachment, index) => ({
+                                slot: index + 1,
+                                ...(attachment.contentType !== undefined && {
+                                    contentType: attachment.contentType,
+                                }),
+                                ...(attachment.size !== undefined &&
+                                    Number.isSafeInteger(attachment.size) &&
+                                    attachment.size >= 0 && {
+                                        size: attachment.size,
+                                    }),
+                            })
+                        ),
+                }),
             ...(context?.advisoryUserMemories !== undefined && {
                 advisoryUserMemories: context.advisoryUserMemories,
             }),

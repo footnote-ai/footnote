@@ -23,6 +23,7 @@ import type {
     RuntimeMessage,
 } from '@footnote/agent-runtime';
 import type {
+    AttachmentActivity,
     Citation,
     GitHubContextMetadata,
     ProjectContextMetadata,
@@ -347,6 +348,215 @@ const collectContextStepSources = (
         getContextStepSources(contextStepResult)
     );
 
+type ModelInputAttachmentDisposition = NonNullable<
+    RunBoundedReviewWorkflowResult['modelInputAttachmentDispositions']
+>[number];
+type AttachmentActivityMetadata = NonNullable<
+    RunChatMessagesInput['attachmentActivityMetadata']
+>[number];
+
+const DISCORD_ATTACHMENT_CITATION_SLOT_PATTERN =
+    /^urn:footnote:attachment:discord:([1-9]\d*)$/u;
+const SAFE_MEDIA_TYPE_PATTERN =
+    /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/u;
+
+const getDiscordAttachmentSlot = (citation: Citation): number | undefined => {
+    const match = DISCORD_ATTACHMENT_CITATION_SLOT_PATTERN.exec(citation.url);
+    const slot = Number(match?.[1]);
+    return Number.isSafeInteger(slot) && slot > 0 ? slot : undefined;
+};
+
+const getAttachmentReadFailureReason = (
+    snippet: string | undefined
+): AttachmentActivity['reason'] => {
+    const message = snippet?.replace(/^Could not read:\s*/u, '');
+    if (message === undefined) return undefined;
+    if (
+        message === 'Video attachments are unsupported.' ||
+        message === 'This attachment format is unsupported for text reading.'
+    ) {
+        return 'unsupported_format';
+    }
+    if (message.startsWith('The text attachment exceeded the per-file limit')) {
+        return 'per_file_limit';
+    }
+    if (
+        message.startsWith('The text attachments exceeded the combined limit')
+    ) {
+        return 'combined_limit';
+    }
+    if (message === 'The text attachment could not be downloaded.') {
+        return 'download_failed';
+    }
+    if (message === 'The attachment was not valid UTF-8 text.') {
+        return 'invalid_encoding';
+    }
+    if (message.startsWith('This message exceeds the configured limit')) {
+        return 'workflow_suppressed';
+    }
+    return undefined;
+};
+
+const getAttachmentActivityFromCitation = (
+    citation: Citation,
+    dispositionsBySlot: ReadonlyMap<
+        number,
+        ModelInputAttachmentDisposition['modelInputDisposition']
+    >
+): AttachmentActivity | undefined => {
+    const slot = getDiscordAttachmentSlot(citation);
+    if (slot === undefined) return undefined;
+
+    if (citation.title === `Discord attachment ${slot} (text)`) {
+        return {
+            slot,
+            outcome: 'text_read',
+            modelInputDisposition: dispositionsBySlot.get(slot) ?? 'unknown',
+        };
+    }
+    if (citation.title === `Discord attachment ${slot} (not read)`) {
+        const reason = getAttachmentReadFailureReason(citation.snippet);
+        return {
+            slot,
+            outcome:
+                reason === 'download_failed' ? 'processing_failed' : 'not_read',
+            ...(reason !== undefined && { reason }),
+            modelInputDisposition: 'not_applicable',
+        };
+    }
+    if (citation.title === `Attachment ${slot} (file)`) {
+        return {
+            slot,
+            outcome: 'not_read',
+            reason: 'workflow_suppressed',
+            modelInputDisposition: 'not_applicable',
+        };
+    }
+    if (citation.title === `Attachment ${slot} (image)`) {
+        if (
+            citation.snippet ===
+            'Backend image-description context integration.'
+        ) {
+            return {
+                slot,
+                outcome: 'image_described',
+                modelInputDisposition: 'not_applicable',
+            };
+        }
+        if (
+            citation.snippet === 'Image scanning unavailable at runtime.' ||
+            citation.snippet ===
+                'Image scan failed while keeping response flow non-blocking.'
+        ) {
+            return {
+                slot,
+                outcome: 'processing_failed',
+                modelInputDisposition: 'not_applicable',
+            };
+        }
+    }
+    return undefined;
+};
+
+const normalizeAttachmentMediaType = (
+    contentType: string | undefined
+): string | undefined => {
+    const mediaType = contentType?.split(';', 1)[0]?.trim().toLowerCase();
+    return mediaType !== undefined &&
+        mediaType.length >= 3 &&
+        mediaType.length <= 127 &&
+        SAFE_MEDIA_TYPE_PATTERN.test(mediaType)
+        ? mediaType
+        : undefined;
+};
+
+const getSafeAttachmentActivityMetadata = (
+    metadata: readonly AttachmentActivityMetadata[]
+): ReadonlyMap<
+    number,
+    Pick<AttachmentActivity, 'mediaType' | 'byteLength'>
+> => {
+    const metadataBySlot = new Map<
+        number,
+        Pick<AttachmentActivity, 'mediaType' | 'byteLength'>
+    >();
+    for (const attachment of metadata) {
+        if (
+            !Number.isSafeInteger(attachment.slot) ||
+            attachment.slot < 1 ||
+            attachment.slot > 10
+        ) {
+            continue;
+        }
+        const mediaType = normalizeAttachmentMediaType(attachment.contentType);
+        const byteLength =
+            typeof attachment.size === 'number' &&
+            Number.isSafeInteger(attachment.size) &&
+            attachment.size >= 0
+                ? attachment.size
+                : undefined;
+        metadataBySlot.set(attachment.slot, {
+            ...(mediaType !== undefined && { mediaType }),
+            ...(byteLength !== undefined && { byteLength }),
+        });
+    }
+    return metadataBySlot;
+};
+
+const buildDiscordAttachmentActivity = (
+    citations: readonly Citation[],
+    dispositions?: readonly ModelInputAttachmentDisposition[],
+    attachmentMetadata?: readonly AttachmentActivityMetadata[]
+): AttachmentActivity[] => {
+    const dispositionsBySlot = new Map(
+        (dispositions ?? []).map(({ slot, modelInputDisposition }) => [
+            slot,
+            modelInputDisposition,
+        ])
+    );
+    const metadataBySlot = getSafeAttachmentActivityMetadata(
+        attachmentMetadata ?? []
+    );
+    const activityBySlot = new Map<number, AttachmentActivity>();
+    for (const citation of citations) {
+        const activity = getAttachmentActivityFromCitation(
+            citation,
+            dispositionsBySlot
+        );
+        if (activity !== undefined) {
+            const metadata = metadataBySlot.get(activity.slot);
+            activityBySlot.set(activity.slot, {
+                ...activity,
+                ...(metadata?.mediaType !== undefined && {
+                    mediaType: metadata.mediaType,
+                }),
+                ...(metadata?.byteLength !== undefined && {
+                    byteLength: metadata.byteLength,
+                }),
+            });
+        }
+    }
+    return [...activityBySlot.values()].sort(
+        (left, right) => left.slot - right.slot
+    );
+};
+
+const addDiscordAttachmentActivity = (
+    metadata: ResponseMetadata,
+    citations: readonly Citation[],
+    dispositions?: readonly ModelInputAttachmentDisposition[],
+    attachmentMetadata?: readonly AttachmentActivityMetadata[]
+): ResponseMetadata => {
+    const attachmentActivity = buildDiscordAttachmentActivity(
+        citations,
+        dispositions,
+        attachmentMetadata
+    );
+    return attachmentActivity.length === 0
+        ? metadata
+        : { ...metadata, attachmentActivity };
+};
+
 /**
  * Builds the fail-open short-circuit response surface for context-step outcomes.
  *
@@ -371,6 +581,8 @@ const buildContextStepShortCircuit = ({
     conversationSnapshot,
     latestUserInput,
     workflowLineage,
+    modelInputAttachmentDispositions,
+    attachmentActivityMetadata,
     buildResponseMetadata,
 }: {
     workflowContextStepResult: ContextStepResult | undefined;
@@ -383,6 +595,8 @@ const buildContextStepShortCircuit = ({
     conversationSnapshot: string;
     latestUserInput: string | undefined;
     workflowLineage?: WorkflowRecord;
+    modelInputAttachmentDispositions?: RunBoundedReviewWorkflowResult['modelInputAttachmentDispositions'];
+    attachmentActivityMetadata?: readonly AttachmentActivityMetadata[];
     buildResponseMetadata: (
         generationMetadata: ResponseMetadataGenerationInput,
         runtimeContext: ResponseMetadataRuntimeContext
@@ -440,19 +654,24 @@ const buildContextStepShortCircuit = ({
         generationMetadata: ResponseMetadataGenerationInput,
         runtimeContext: ResponseMetadataRuntimeContext
     ): ResponseMetadata => {
-        if (contextStepSources.length === 0) {
-            return buildResponseMetadata(generationMetadata, runtimeContext);
-        }
-
-        return buildResponseMetadata(
-            {
-                ...generationMetadata,
-                citations: [
-                    ...(generationMetadata.citations ?? []),
-                    ...contextStepSources,
-                ],
-            },
-            runtimeContext
+        const metadata =
+            contextStepSources.length === 0
+                ? buildResponseMetadata(generationMetadata, runtimeContext)
+                : buildResponseMetadata(
+                      {
+                          ...generationMetadata,
+                          citations: [
+                              ...(generationMetadata.citations ?? []),
+                              ...contextStepSources,
+                          ],
+                      },
+                      runtimeContext
+                  );
+        return addDiscordAttachmentActivity(
+            metadata,
+            contextStepSources,
+            modelInputAttachmentDispositions,
+            attachmentActivityMetadata
         );
     };
 
@@ -1057,6 +1276,12 @@ export type RunChatMessagesInput = {
     messages: RuntimeMessage[];
     conversationSnapshot: string;
     contextEnvelope: ConversationContextEnvelope;
+    /** Runtime-only attachment facts used for content-free response metadata. */
+    attachmentActivityMetadata?: readonly {
+        slot: number;
+        contentType?: string;
+        size?: number;
+    }[];
     /** Backend-resolved explicit memories; model input keeps them user-level advisory data. */
     advisoryUserMemories?: readonly string[];
     signal?: AbortSignal;
@@ -1321,6 +1546,7 @@ export const createChatService = ({
         messages,
         conversationSnapshot,
         contextEnvelope,
+        attachmentActivityMetadata,
         advisoryUserMemories,
         signal,
         orchestrationStartedAtMs,
@@ -1651,6 +1877,7 @@ export const createChatService = ({
                   workflowLineage?: WorkflowRecord;
                   workflowContextStepResult?: ContextStepResult;
                   workflowContextStepResults?: ContextStepResult[];
+                  modelInputAttachmentDispositions?: RunBoundedReviewWorkflowResult['modelInputAttachmentDispositions'];
                   workflowPlannerSummary?: AppliedPlanState;
                   workflowPlannerStepResult?: PlannerStepResult;
                   workflowConversationSnapshot?: string;
@@ -1675,6 +1902,9 @@ export const createChatService = ({
             let workflowLineage: WorkflowRecord | undefined;
             let workflowContextStepResult: ContextStepResult | undefined;
             let workflowContextStepResults: ContextStepResult[] | undefined;
+            let modelInputAttachmentDispositions:
+                | RunBoundedReviewWorkflowResult['modelInputAttachmentDispositions']
+                | undefined;
             let workflowPlannerSummary: AppliedPlanState | undefined;
             let workflowPlannerStepResult: PlannerStepResult | undefined;
             let workflowConversationSnapshot: string | undefined;
@@ -1846,6 +2076,8 @@ export const createChatService = ({
                 }
                 workflowContextStepResult = workflowResult.contextStepResult;
                 workflowContextStepResults = workflowResult.contextStepResults;
+                modelInputAttachmentDispositions =
+                    workflowResult.modelInputAttachmentDispositions;
                 modelDebugCaptures = workflowResult.modelDebugCaptures;
                 const canonicalWorkflowLineage =
                     addEvaluatorStepToWorkflowLineage({
@@ -1873,6 +2105,8 @@ export const createChatService = ({
                                     conversationSnapshot,
                                 workflowLineage: canonicalWorkflowLineage,
                                 latestUserInput,
+                                modelInputAttachmentDispositions,
+                                attachmentActivityMetadata,
                                 buildResponseMetadata,
                             });
                         if (
@@ -1918,6 +2152,8 @@ export const createChatService = ({
                                 conversationSnapshot,
                             workflowLineage: canonicalWorkflowLineage,
                             latestUserInput,
+                            modelInputAttachmentDispositions,
+                            attachmentActivityMetadata,
                             buildResponseMetadata,
                         });
                         if (
@@ -2169,6 +2405,7 @@ export const createChatService = ({
                 workflowLineage,
                 workflowContextStepResult,
                 workflowContextStepResults,
+                modelInputAttachmentDispositions,
                 workflowPlannerSummary,
                 workflowPlannerStepResult,
                 workflowConversationSnapshot,
@@ -2206,6 +2443,8 @@ export const createChatService = ({
             generationPhase.workflowContextStepResult;
         const workflowContextStepResults =
             generationPhase.workflowContextStepResults;
+        const modelInputAttachmentDispositions =
+            generationPhase.modelInputAttachmentDispositions;
         const workflowPlannerSummary = generationPhase.workflowPlannerSummary;
         const workflowPlannerStepResult =
             generationPhase.workflowPlannerStepResult;
@@ -2702,9 +2941,11 @@ export const createChatService = ({
                 : undefined;
 
         // Metadata is the contract that downstream UIs and trace storage rely on.
-        const responseMetadata = buildResponseMetadata(
-            generationMetadata,
-            runtimeContext
+        const responseMetadata = addDiscordAttachmentActivity(
+            buildResponseMetadata(generationMetadata, runtimeContext),
+            contextStepSources ?? [],
+            modelInputAttachmentDispositions,
+            attachmentActivityMetadata
         );
         const safetyTierRank: Record<SafetyTier, number> = {
             Low: 1,
