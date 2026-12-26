@@ -72,7 +72,7 @@ export type Citation = {
 export type AttachmentActivity = {
     slot: number;
     mediaType?: string;
-    /** Safe reported attachment size, or measured text bytes; absent if unknown. Does not prove body read. */
+    /** Measured bytes for successful text reads, otherwise reported size when known. Does not prove body read. */
     byteLength?: number;
     outcome:
         | 'text_read'
