@@ -56,6 +56,92 @@ type CreateFileScanningContextStepExecutorOptions = {
 const FILE_SCAN_TOOL_NAME = 'file_scan';
 const DISCORD_ATTACHMENT_CITATION_URI_PREFIX =
     'urn:footnote:attachment:discord:';
+const DISCORD_CACHED_IMAGE_CITATION_URI = `${DISCORD_ATTACHMENT_CITATION_URI_PREFIX}cached-image`;
+
+const isDiscordAttachmentCitation = (citation: Citation): boolean =>
+    citation.url.startsWith(DISCORD_ATTACHMENT_CITATION_URI_PREFIX);
+
+const cachedDiscordImageCitation: Citation = {
+    title: 'Previously scanned Discord image',
+    url: DISCORD_CACHED_IMAGE_CITATION_URI,
+    snippet: 'Backend image-description context integration.',
+};
+
+const withoutRequestRelativeDiscordImageReferences = (
+    result: ContextStepResult
+): ContextStepResult => {
+    if (result.outcome !== 'executed') return result;
+    const hadDiscordImageCitation = (result.sources ?? []).some(
+        isDiscordAttachmentCitation
+    );
+    return {
+        ...result,
+        ...(result.evidence === undefined
+            ? {}
+            : {
+                  evidence: {
+                      ...result.evidence,
+                      content: result.evidence.content.map((content) =>
+                          content.replace(/^\[Attachment \d+\]\s*/u, '')
+                      ),
+                  },
+              }),
+        sources: (result.sources ?? [])
+            .filter((source) => !isDiscordAttachmentCitation(source))
+            .concat(
+                hadDiscordImageCitation ? [cachedDiscordImageCitation] : []
+            ),
+    };
+};
+
+const rebuildCurrentDiscordImageReferences = (
+    result: ContextStepResult,
+    attachments: ReturnType<typeof getAttachmentsFromUnknownInput>,
+    isDiscordSurface: boolean
+): ContextStepResult => {
+    if (!isDiscordSurface || result.outcome !== 'executed') return result;
+
+    const hadDiscordImageCitation = (result.sources ?? []).some(
+        isDiscordAttachmentCitation
+    );
+    const sources = (result.sources ?? []).filter(
+        (source) => !isDiscordAttachmentCitation(source)
+    );
+    const currentImages = attachments.flatMap((attachment, index) =>
+        isImageAttachment(attachment) ? [{ attachment, slot: index + 1 }] : []
+    );
+    if (currentImages.length !== 1) {
+        return {
+            ...result,
+            sources: sources.concat(
+                hadDiscordImageCitation ? [cachedDiscordImageCitation] : []
+            ),
+        };
+    }
+
+    const [{ attachment, slot }] = currentImages;
+    return {
+        ...result,
+        ...(result.evidence === undefined
+            ? {}
+            : {
+                  evidence: {
+                      ...result.evidence,
+                      content: result.evidence.content.map(
+                          (content) => `[Attachment ${slot}] ${content}`
+                      ),
+                  },
+              }),
+        sources: [
+            ...sources,
+            buildAttachmentCitation({
+                attachment,
+                title: `Attachment ${slot} (image)`,
+                snippet: 'Backend image-description context integration.',
+            }),
+        ],
+    };
+};
 
 const toDiscordAttachmentCitation = (
     citation: Citation,
@@ -163,7 +249,11 @@ export const createFileScanningContextStepExecutor = ({
             if (lookup?.status === 'reused') {
                 return {
                     ...protectDiscordContextStepResultSources(
-                        lookup.result,
+                        rebuildCurrentDiscordImageReferences(
+                            lookup.result,
+                            attachmentList,
+                            isDiscordSurface
+                        ),
                         attachmentList,
                         isDiscordSurface
                     ),
@@ -236,7 +326,11 @@ export const createFileScanningContextStepExecutor = ({
         if (lookup?.status === 'reused' && !hasDiscordNonImageAttachments) {
             return {
                 ...protectDiscordContextStepResultSources(
-                    lookup.result,
+                    rebuildCurrentDiscordImageReferences(
+                        lookup.result,
+                        attachmentList,
+                        isDiscordSurface
+                    ),
                     attachmentList,
                     isDiscordSurface
                 ),
@@ -267,7 +361,11 @@ export const createFileScanningContextStepExecutor = ({
             [];
         const reusedImageResult =
             hasDiscordNonImageAttachments && lookup?.status === 'reused'
-                ? lookup.result
+                ? rebuildCurrentDiscordImageReferences(
+                      lookup.result,
+                      attachmentList,
+                      isDiscordSurface
+                  )
                 : undefined;
         if (reusedImageResult?.outcome === 'executed') {
             evidenceContent.push(
@@ -493,7 +591,11 @@ export const createFileScanningContextStepExecutor = ({
             imageContextStore?.record({
                 scope: imageContextScope,
                 imageUrl: imageAttachment.url,
-                result: imageContextResult,
+                result: isDiscordSurface
+                    ? withoutRequestRelativeDiscordImageReferences(
+                          imageContextResult
+                      )
+                    : imageContextResult,
             });
         }
         return discordAttachmentReadMetadata.length === 0

@@ -7,7 +7,10 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { PostInternalImageDescriptionTaskResponse } from '@footnote/contracts/web';
+import {
+    CitationSchema,
+    type PostInternalImageDescriptionTaskResponse,
+} from '@footnote/contracts/web';
 import { buildServiceSections } from '../src/config/sections/services.js';
 import { createFileScanningContextStepExecutor } from '../src/services/contextIntegrations/fileScanning/fileScanningContextStepExecutor.js';
 import { ConversationImageContextStore } from '../src/services/contextIntegrations/fileScanning/conversationImageContextStore.js';
@@ -291,7 +294,7 @@ test('aborts Discord text attachment reads at the configured timeout', async () 
     );
 });
 
-test('preserves image context without caching Discord text', async () => {
+test('preserves image context and a slotless citation without caching Discord text', async () => {
     let imageCalls = 0;
     const store = new ConversationImageContextStore();
     const text = 'Synthetic attachment content should not be retained.';
@@ -345,8 +348,10 @@ test('preserves image context without caching Discord text', async () => {
     assert.ok(imageFollowUp.outcome === 'executed');
     assert.deepEqual(
         imageFollowUp.sources?.map(({ url }) => url),
-        ['urn:footnote:attachment:discord:1']
+        ['urn:footnote:attachment:discord:cached-image']
     );
+    assert.ok(imageFollowUp.sources?.[0]);
+    assert.doesNotThrow(() => CitationSchema.parse(imageFollowUp.sources?.[0]));
     assert.doesNotMatch(
         JSON.stringify(imageFollowUp.sources),
         /cdn\.discordapp\.com/u
@@ -533,6 +538,148 @@ test('preserves reused and expired image dispositions in mixed Discord requests'
     assert.doesNotMatch(
         expired.evidence?.content.join('\n') ?? '',
         /stale synthetic image description/u
+    );
+});
+
+test('rebuilds a reused Discord image citation at its current slot in mixed requests', async () => {
+    const imageUrl = 'https://cdn.discordapp.com/attachments/123/486/mug.png';
+    const imageAttachment = {
+        kind: 'image',
+        url: imageUrl,
+        contentType: 'image/png',
+    };
+    const textAttachment = {
+        kind: 'file',
+        url: 'https://cdn.discordapp.com/attachments/123/487/notes.txt',
+        contentType: 'text/plain',
+    };
+    const store = new ConversationImageContextStore();
+    let imageCalls = 0;
+    let textCalls = 0;
+    const executor = createAuthorizedFileScanningExecutor({
+        imageContextStore: store,
+        logger: { warn: () => undefined },
+        imageDescriptionTaskService: {
+            runImageDescriptionTask: async () => {
+                imageCalls += 1;
+                return {
+                    task: 'image_description',
+                    result: {
+                        description: 'a blue mug on a desk',
+                        model: 'test',
+                        usage: {
+                            inputTokens: 1,
+                            outputTokens: 1,
+                            totalTokens: 2,
+                        },
+                        costs: { input: 0, output: 0, total: 0 },
+                    },
+                } satisfies PostInternalImageDescriptionTaskResponse;
+            },
+        },
+        textAttachmentFetcher: async () => {
+            textCalls += 1;
+            return new Response('Synthetic notes.');
+        },
+    });
+
+    await executor(
+        request('Describe this image.', [imageAttachment], 'discord')
+    );
+    const reused = await executor(
+        request(
+            'Read the notes and use that image.',
+            [textAttachment, imageAttachment],
+            'discord'
+        )
+    );
+
+    assert.ok(reused.outcome === 'executed');
+    assert.equal(imageCalls, 1);
+    assert.equal(textCalls, 1);
+    assert.deepEqual(
+        reused.sources
+            ?.filter((source) => source.title.endsWith('(image)'))
+            .map(({ title, url }) => ({ title, url })),
+        [
+            {
+                title: 'Attachment 2 (image)',
+                url: 'urn:footnote:attachment:discord:2',
+            },
+        ]
+    );
+    assert.match(reused.evidence?.content[0] ?? '', /^\[Attachment 2\]/u);
+});
+
+test('rebuilds a cached Discord image citation at slot one for image-only reuse', async () => {
+    const imageAttachment = {
+        kind: 'image',
+        url: 'https://cdn.discordapp.com/attachments/123/488/mug.png',
+        contentType: 'image/png',
+    };
+    const textAttachment = {
+        kind: 'file',
+        url: 'https://cdn.discordapp.com/attachments/123/489/notes.txt',
+        contentType: 'text/plain',
+    };
+    const store = new ConversationImageContextStore();
+    let imageCalls = 0;
+    let textCalls = 0;
+    const executor = createAuthorizedFileScanningExecutor({
+        imageContextStore: store,
+        logger: { warn: () => undefined },
+        imageDescriptionTaskService: {
+            runImageDescriptionTask: async () => {
+                imageCalls += 1;
+                return {
+                    task: 'image_description',
+                    result: {
+                        description: 'a blue mug on a desk',
+                        model: 'test',
+                        usage: {
+                            inputTokens: 1,
+                            outputTokens: 1,
+                            totalTokens: 2,
+                        },
+                        costs: { input: 0, output: 0, total: 0 },
+                    },
+                } satisfies PostInternalImageDescriptionTaskResponse;
+            },
+        },
+        textAttachmentFetcher: async () => {
+            textCalls += 1;
+            return new Response('Synthetic notes.');
+        },
+    });
+
+    await executor(
+        request(
+            'Read the notes and use this image.',
+            [textAttachment, imageAttachment],
+            'discord'
+        )
+    );
+    const reused = await executor(
+        request('What is in this picture?', [imageAttachment], 'discord')
+    );
+
+    assert.ok(reused.outcome === 'executed');
+    assert.equal(imageCalls, 1);
+    assert.equal(textCalls, 1);
+    assert.deepEqual(
+        reused.sources?.map(({ title, url }) => ({ title, url })),
+        [
+            {
+                title: 'Attachment 1 (image)',
+                url: 'urn:footnote:attachment:discord:1',
+            },
+        ]
+    );
+    assert.match(reused.evidence?.content[0] ?? '', /^\[Attachment 1\]/u);
+    assert.equal(
+        (reused.integrationContext?.payload as { disposition?: string })
+            .disposition,
+        'reused'
     );
 });
 
