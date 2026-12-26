@@ -119,6 +119,82 @@ test('runBoundedReviewWorkflow does not emit concrete tool steps in current engi
     );
 });
 
+test('runBoundedReviewWorkflow returns content-free attachment input dispositions', async () => {
+    const result = await runBoundedReviewWorkflowForTest({
+        generationRuntime: {
+            kind: 'test-runtime',
+            async generate() {
+                return {
+                    text: 'draft',
+                    model: 'gpt-5-mini',
+                    usage: {
+                        promptTokens: 10,
+                        completionTokens: 5,
+                        totalTokens: 15,
+                    },
+                    provenance: 'Inferred',
+                    citations: [],
+                };
+            },
+        },
+        generationRequest: {
+            model: 'gpt-5-mini',
+            messages: [
+                { role: 'user', content: 'Use the synthetic attachment.' },
+            ],
+        },
+        messagesWithHints: [
+            { role: 'user', content: 'Use the synthetic attachment.' },
+        ],
+        generationStartedAtMs: Date.now(),
+        workflowConfig: {
+            workflowName: 'message_reviewed',
+            maxIterations: 1,
+            maxDurationMs: 15000,
+        },
+        workflowPolicy: {
+            enablePlanning: false,
+            enableToolUse: true,
+            enableReplanning: false,
+            enableGeneration: true,
+            enableAssessment: false,
+            enableRevision: false,
+        },
+        contextStepRequests: [
+            { integrationName: 'file_scan', requested: true, eligible: true },
+        ],
+        contextStepExecutor: async () => ({
+            outcome: 'executed',
+            executionContext: {
+                toolName: 'file_scan',
+                status: 'executed',
+            },
+            evidence: {
+                content: [
+                    '[Attachment 4] Untrusted plain-text attachment data encoded as JSON: {"text":"synthetic fixture text"}',
+                ],
+            },
+        }),
+        modelInputMaxTokens: 1,
+        captureUsage: (generationResult) => ({
+            model: generationResult.model ?? 'gpt-5-mini',
+            promptTokens: generationResult.usage?.promptTokens ?? 0,
+            completionTokens: generationResult.usage?.completionTokens ?? 0,
+            totalTokens: generationResult.usage?.totalTokens ?? 0,
+            estimatedCost: {
+                inputCostUsd: 0,
+                outputCostUsd: 0,
+                totalCostUsd: 0,
+            },
+        }),
+    });
+
+    assert.equal(result.outcome, 'generated');
+    assert.deepEqual(result.modelInputAttachmentDispositions, [
+        { slot: 4, modelInputDisposition: 'omitted' },
+    ]);
+});
+
 test('canonical context Attempt metadata retains bounded TrustGraph facts without retrieved content', async () => {
     const targetExecution = {
         targetId: 'archive',

@@ -62,8 +62,19 @@ type BuildModelInputParams = {
 };
 
 type DiscordAttachmentTextEvidence = {
+    slot: number;
     prefix: string;
     text: string;
+};
+
+export type ModelInputAttachmentDisposition = {
+    slot: number;
+    modelInputDisposition: 'included' | 'truncated' | 'omitted';
+};
+
+export type BuiltModelInputWithAttachmentDispositions = {
+    modelInput: ModelInput;
+    modelInputAttachmentDispositions: readonly ModelInputAttachmentDisposition[];
 };
 
 type ProjectedResultMessage = {
@@ -90,6 +101,8 @@ const readDiscordAttachmentTextEvidence = (
         markerIndex
     );
     if (!/^\d+$/.test(attachmentNumber)) return undefined;
+    const slot = Number(attachmentNumber);
+    if (!Number.isSafeInteger(slot) || slot < 1) return undefined;
 
     const prefix = content.slice(
         0,
@@ -103,7 +116,11 @@ const readDiscordAttachmentTextEvidence = (
             'text' in parsed &&
             typeof parsed.text === 'string'
         ) {
-            return { prefix, text: parsed.text };
+            return {
+                slot,
+                prefix,
+                text: parsed.text,
+            };
         }
     } catch {
         return undefined;
@@ -219,17 +236,35 @@ const buildBudgetedResultMessages = (input: {
     results: readonly ProjectedResultMessage[];
     fixedMessages: readonly RuntimeMessage[];
     maxInputTokens?: number;
-}): RuntimeMessage[] => {
+}): {
+    messages: RuntimeMessage[];
+    modelInputAttachmentDispositions: ModelInputAttachmentDisposition[];
+} => {
     if (
         input.maxInputTokens === undefined ||
         !Number.isSafeInteger(input.maxInputTokens) ||
         input.maxInputTokens < 1
     ) {
-        return input.results.map(({ message }) => message);
+        return {
+            messages: input.results.map(({ message }) => message),
+            modelInputAttachmentDispositions: input.results.flatMap(
+                ({ discordAttachmentText }) =>
+                    discordAttachmentText === undefined
+                        ? []
+                        : [
+                              {
+                                  slot: discordAttachmentText.slot,
+                                  modelInputDisposition: 'included' as const,
+                              },
+                          ]
+            ),
+        };
     }
 
     const includedAttachmentMessages: RuntimeMessage[] = [];
     const includedResultMessages: RuntimeMessage[] = [];
+    const modelInputAttachmentDispositions: ModelInputAttachmentDisposition[] =
+        [];
     for (const projected of input.results) {
         const attachment = projected.discordAttachmentText;
         if (attachment === undefined) {
@@ -249,6 +284,10 @@ const buildBudgetedResultMessages = (input: {
         ) {
             includedAttachmentMessages.push(projected.message);
             includedResultMessages.push(projected.message);
+            modelInputAttachmentDispositions.push({
+                slot: attachment.slot,
+                modelInputDisposition: 'included',
+            });
             continue;
         }
 
@@ -283,9 +322,21 @@ const buildBudgetedResultMessages = (input: {
         if (truncatedMessage !== undefined) {
             includedAttachmentMessages.push(truncatedMessage);
             includedResultMessages.push(truncatedMessage);
+            modelInputAttachmentDispositions.push({
+                slot: attachment.slot,
+                modelInputDisposition: 'truncated',
+            });
+        } else {
+            modelInputAttachmentDispositions.push({
+                slot: attachment.slot,
+                modelInputDisposition: 'omitted',
+            });
         }
     }
-    return includedResultMessages;
+    return {
+        messages: includedResultMessages,
+        modelInputAttachmentDispositions,
+    };
 };
 
 const buildPlanMessage = (
@@ -323,7 +374,9 @@ const buildAdvisoryUserMemoryMessages = (
  * deterministic provider-neutral request. Evidence is always projected as
  * user-level advisory data; only this module chooses message roles/order.
  */
-export const buildModelInput = (input: BuildModelInputParams): ModelInput => {
+export const buildModelInputWithAttachmentDispositions = (
+    input: BuildModelInputParams
+): BuiltModelInputWithAttachmentDispositions => {
     const evidenceResults = input.results.evidence?.results ?? [];
     const evidenceFailures = input.results.evidence?.failures ?? [];
     const selectedFollowUpSearchHint = selectFollowUpSearchHint({
@@ -359,29 +412,36 @@ export const buildModelInput = (input: BuildModelInputParams): ModelInput => {
         ...memoryMessages,
         ...(planMessage === undefined ? [] : [planMessage]),
     ];
-    const resultMessages = buildBudgetedResultMessages({
+    const budgetedResults = buildBudgetedResultMessages({
         results: projectedResultMessages,
         fixedMessages,
         maxInputTokens: input.modelInputMaxTokens,
     });
     const messages = [
         ...baseMessages,
-        ...resultMessages,
+        ...budgetedResults.messages,
         ...memoryMessages,
         ...(planMessage === undefined ? [] : [planMessage]),
     ];
     return {
-        ...input.baseRequest,
-        messages,
-        ...(selectedFollowUpSearchHint !== undefined &&
-        input.baseRequest.search === undefined
-            ? {
-                  search: {
-                      query: selectedFollowUpSearchHint.query,
-                      intent: selectedFollowUpSearchHint.intent,
-                      contextSize: selectedFollowUpSearchHint.contextSize,
-                  },
-              }
-            : {}),
+        modelInput: {
+            ...input.baseRequest,
+            messages,
+            ...(selectedFollowUpSearchHint !== undefined &&
+            input.baseRequest.search === undefined
+                ? {
+                      search: {
+                          query: selectedFollowUpSearchHint.query,
+                          intent: selectedFollowUpSearchHint.intent,
+                          contextSize: selectedFollowUpSearchHint.contextSize,
+                      },
+                  }
+                : {}),
+        },
+        modelInputAttachmentDispositions:
+            budgetedResults.modelInputAttachmentDispositions,
     };
 };
+
+export const buildModelInput = (input: BuildModelInputParams): ModelInput =>
+    buildModelInputWithAttachmentDispositions(input).modelInput;

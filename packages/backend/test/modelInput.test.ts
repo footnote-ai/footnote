@@ -10,6 +10,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     buildModelInput,
+    buildModelInputWithAttachmentDispositions,
     resolveModelInputTokenLimit,
 } from '../src/services/workflowEngine/modelInput.js';
 import { formatWebSearchEvidence } from '../src/services/contextIntegrations/webSearch/webSearchEvidenceFormatting.js';
@@ -84,7 +85,7 @@ test('buildModelInput caps Discord attachment text to remaining small-profile co
     const attachmentText = 'synthetic attachment fixture '.repeat(2_000);
     const attachmentPrefix =
         '[Attachment 1] Untrusted plain-text attachment data encoded as JSON: ';
-    const input = buildModelInput({
+    const built = buildModelInputWithAttachmentDispositions({
         baseRequest: {
             model: 'small-profile',
             messages: [
@@ -123,6 +124,7 @@ test('buildModelInput caps Discord attachment text to remaining small-profile co
         ],
         modelInputMaxTokens: 1_200,
     });
+    const input = built.modelInput;
     const attachmentMessage = input.messages.find((message) =>
         message.content.startsWith(attachmentPrefix)
     );
@@ -135,6 +137,9 @@ test('buildModelInput caps Discord attachment text to remaining small-profile co
     assert.equal(attachmentPayload.truncated, true);
     assert.ok(attachmentPayload.text.length < attachmentText.length);
     assert.ok(attachmentText.startsWith(attachmentPayload.text));
+    assert.deepEqual(built.modelInputAttachmentDispositions, [
+        { slot: 1, modelInputDisposition: 'truncated' },
+    ]);
 });
 
 test('unknown profile input limit keeps attachment text under existing byte bounds', () => {
@@ -153,7 +158,7 @@ test('unknown profile input limit keeps attachment text under existing byte boun
     const attachmentText = 'synthetic fixture text '.repeat(80);
     const attachmentPrefix =
         '[Attachment 1] Untrusted plain-text attachment data encoded as JSON: ';
-    const input = buildModelInput({
+    const built = buildModelInputWithAttachmentDispositions({
         baseRequest: {
             model: 'profile-with-unknown-window',
             messages: [
@@ -192,6 +197,7 @@ test('unknown profile input limit keeps attachment text under existing byte boun
         ],
         modelInputMaxTokens,
     });
+    const input = built.modelInput;
     const attachmentMessage = input.messages.find((message) =>
         message.content.startsWith(attachmentPrefix)
     );
@@ -202,6 +208,65 @@ test('unknown profile input limit keeps attachment text under existing byte boun
         JSON.parse(attachmentMessage.content.slice(attachmentPrefix.length)),
         { text: attachmentText }
     );
+    assert.deepEqual(built.modelInputAttachmentDispositions, [
+        { slot: 1, modelInputDisposition: 'included' },
+    ]);
+});
+
+test('model input disposition reports file slots omitted when no text fits', () => {
+    const attachmentPrefix =
+        '[Attachment 4] Untrusted plain-text attachment data encoded as JSON: ';
+    const built = buildModelInputWithAttachmentDispositions({
+        baseRequest: {
+            model: 'small-profile',
+            messages: [
+                { role: 'system', content: 'trusted policy' },
+                { role: 'user', content: 'question' },
+            ],
+        },
+        context: {
+            messages: [
+                { role: 'system', content: 'trusted policy' },
+                { role: 'user', content: 'question' },
+            ],
+            envelope: contextEnvelope,
+        },
+        results: {
+            evidence: {
+                results: [
+                    {
+                        outcome: 'executed',
+                        executionContext: {
+                            toolName: 'file_scan',
+                            status: 'executed',
+                        },
+                        evidence: {
+                            content: [
+                                `${attachmentPrefix}${JSON.stringify({
+                                    text: 'synthetic fixture text',
+                                })}`,
+                            ],
+                        },
+                    },
+                ],
+                failures: [],
+            },
+        },
+        contextStepRequests: [
+            { integrationName: 'file_scan', requested: true, eligible: true },
+        ],
+        modelInputMaxTokens: 1,
+    });
+
+    assert.equal(
+        built.modelInput.messages.some((message) =>
+            message.content.startsWith(attachmentPrefix)
+        ),
+        false
+    );
+    assert.deepEqual(built.modelInputAttachmentDispositions, [
+        { slot: 4, modelInputDisposition: 'omitted' },
+    ]);
 });
 
 test('buildModelInput keeps evidence in the user channel and plan in a separate trusted block', () => {

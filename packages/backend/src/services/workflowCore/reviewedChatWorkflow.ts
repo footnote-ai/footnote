@@ -81,7 +81,8 @@ import {
 } from '../workflowEngine/revisionRoutingHints.js';
 import { selectContextStepExecutor } from '../workflowEngine/contextStepHelpers.js';
 import {
-    buildModelInput,
+    buildModelInputWithAttachmentDispositions,
+    type ModelInputAttachmentDisposition,
     type ModelInputEvidence,
 } from '../workflowEngine/modelInput.js';
 import {
@@ -257,6 +258,7 @@ export type RunBoundedReviewWorkflowResult =
           outcome: 'generated';
           generationResult: GenerationResult;
           workflowLineage: WorkflowRecord;
+          modelInputAttachmentDispositions?: readonly ModelInputAttachmentDisposition[];
           responseCandidates?: ResponseCandidate[];
           modelDebugCaptures?: ModelDebugCaptureRecord[];
           presentation?: PresentationMetadata;
@@ -269,6 +271,7 @@ export type RunBoundedReviewWorkflowResult =
           outcome: 'terminal_action';
           terminalAction: PlanTerminalAction;
           workflowLineage: WorkflowRecord;
+          modelInputAttachmentDispositions?: readonly ModelInputAttachmentDisposition[];
           plannerStepResult?: PlannerStepResult;
           modelDebugCaptures?: ModelDebugCaptureRecord[];
           planContinuation?: PlanContinuation;
@@ -278,6 +281,7 @@ export type RunBoundedReviewWorkflowResult =
     | {
           outcome: 'no_generation';
           workflowLineage: WorkflowRecord;
+          modelInputAttachmentDispositions?: readonly ModelInputAttachmentDisposition[];
           presentation?: PresentationMetadata;
           plannerStepResult?: PlannerStepResult;
           modelDebugCaptures?: ModelDebugCaptureRecord[];
@@ -1326,6 +1330,8 @@ export const runBoundedReviewWorkflow = async (
         return revision?.continuation ?? plan?.continuation;
     };
     const observedSearchQueries = new Set<string>();
+    let responseModelInputAttachmentDispositions:
+        readonly ModelInputAttachmentDisposition[] | undefined;
     const executedSearchQueries = (evidence: ModelInputEvidence): string[] => [
         ...evidence.results.flatMap((result) => {
             const query = readWebSearchQuery(result);
@@ -1339,6 +1345,7 @@ export const runBoundedReviewWorkflow = async (
         request: GenerationRequest;
         messages: RuntimeMessage[];
         envelope: ConversationContextEnvelope;
+        modelInputAttachmentDispositions: readonly ModelInputAttachmentDisposition[];
     } => {
         const continuation = readContinuePlanContinuation(
             baseContinuation(resultValues)
@@ -1354,7 +1361,7 @@ export const runBoundedReviewWorkflow = async (
         const plan =
             readPlanEnvelope(resultValues.revisionPlan) ??
             readPlanEnvelope(resultValues.plan);
-        const projected = buildModelInput({
+        const projected = buildModelInputWithAttachmentDispositions({
             baseRequest: request,
             context: { messages, envelope },
             results: {
@@ -1389,18 +1396,22 @@ export const runBoundedReviewWorkflow = async (
             resultValues.review
         );
         if (priorReview?.decision.reviewDecision === 'search') {
-            const withoutNativeSearch = { ...projected };
+            const withoutNativeSearch = { ...projected.modelInput };
             delete withoutNativeSearch.search;
             return {
                 request: withoutNativeSearch,
-                messages: projected.messages,
+                messages: projected.modelInput.messages,
                 envelope,
+                modelInputAttachmentDispositions:
+                    projected.modelInputAttachmentDispositions,
             };
         }
         return {
-            request: projected,
-            messages: projected.messages,
+            request: projected.modelInput,
+            messages: projected.modelInput.messages,
             envelope,
+            modelInputAttachmentDispositions:
+                projected.modelInputAttachmentDispositions,
         };
     };
     const condensationFor = (
@@ -2351,6 +2362,8 @@ export const runBoundedReviewWorkflow = async (
             };
         }
         const projected = messagesFor(handlerInput.results);
+        responseModelInputAttachmentDispositions =
+            projected.modelInputAttachmentDispositions;
         const previousDraft = readGenerationResult(handlerInput.results.draft);
         const review = readAs<{ decision: ReviewDecision }>(
             handlerInput.results.review
@@ -4887,6 +4900,13 @@ export const runBoundedReviewWorkflow = async (
             ...(evidence.results.length === 0
                 ? {}
                 : { contextStepResults: [...evidence.results] }),
+            ...(responseModelInputAttachmentDispositions === undefined ||
+            responseModelInputAttachmentDispositions.length === 0
+                ? {}
+                : {
+                      modelInputAttachmentDispositions:
+                          responseModelInputAttachmentDispositions,
+                  }),
         };
     }
     if (generationResult === undefined) {
@@ -4907,6 +4927,13 @@ export const runBoundedReviewWorkflow = async (
             ...(evidence.results.length === 0
                 ? {}
                 : { contextStepResults: [...evidence.results] }),
+            ...(responseModelInputAttachmentDispositions === undefined ||
+            responseModelInputAttachmentDispositions.length === 0
+                ? {}
+                : {
+                      modelInputAttachmentDispositions:
+                          responseModelInputAttachmentDispositions,
+                  }),
         };
     }
     const selectedCandidateId = semanticExecutionSteps
@@ -4946,6 +4973,13 @@ export const runBoundedReviewWorkflow = async (
         ...(evidence.results.length === 0
             ? {}
             : { contextStepResults: [...evidence.results] }),
+        ...(responseModelInputAttachmentDispositions === undefined ||
+        responseModelInputAttachmentDispositions.length === 0
+            ? {}
+            : {
+                  modelInputAttachmentDispositions:
+                      responseModelInputAttachmentDispositions,
+              }),
     };
 };
 
