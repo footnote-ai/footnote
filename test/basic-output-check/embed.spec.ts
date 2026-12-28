@@ -518,3 +518,46 @@ test('iframe reports the expanded CAPTCHA retry state', async ({ page }) => {
         .poll(() => latestEmbedHeight(page))
         .toBeGreaterThan(initialHeight);
 });
+
+test('the embed saves only an explicit theme choice', async ({ page }) => {
+    await configureRuntime(page);
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.goto('/embed');
+    const root = page.locator('html');
+    const savedTheme = () =>
+        page.evaluate(() => localStorage.getItem('footnote-theme-preference'));
+    await expect(root).toHaveAttribute('data-theme', 'light');
+    expect(await savedTheme()).toBeNull();
+
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await expect(root).toHaveAttribute('data-theme', 'dark');
+    expect(await savedTheme()).toBeNull();
+    await page.getByRole('button', { name: 'Switch to light mode' }).click();
+    await expect(root).toHaveAttribute('data-theme', 'light');
+    expect(await savedTheme()).toBe('light');
+    await page.getByRole('button', { name: 'Switch to dark mode' }).click();
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.reload();
+    await expect(
+        page.getByRole('button', { name: 'Switch to light mode' })
+    ).toBeVisible();
+    expect(await savedTheme()).toBe('dark');
+});
+
+test('the iframe can switch themes when storage is blocked', async ({
+    page,
+}) => {
+    await configureRuntime(page);
+    await page.addInitScript(() => {
+        Object.defineProperty(window, 'localStorage', {
+            get() {
+                throw new DOMException('Storage blocked', 'SecurityError');
+            },
+        });
+    });
+    const embed = await mountUnmanagedEmbed(page, 620);
+    await embed
+        .getByRole('button', { name: 'Switch to dark mode' })
+        .click({ timeout: 5000 });
+    await expect(embed.locator('html')).toHaveAttribute('data-theme', 'dark');
+});
