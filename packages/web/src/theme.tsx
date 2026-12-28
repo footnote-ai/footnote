@@ -26,96 +26,62 @@ interface ThemeContextValue {
     setTheme: (next: Theme) => void;
 }
 
-// Small helper to safely access localStorage in SSR/Node contexts.
-const supportsLocalStorage = (): boolean =>
-    typeof window !== 'undefined' && !!window.localStorage;
-
 // Dedicate a storage key so the preference persists between visits.
 const STORAGE_KEY = 'footnote-theme-preference';
 
 const ThemeContext = createContext<ThemeContextValue | undefined>(undefined);
 
-// Determine the initial theme: stored preference wins, otherwise we deliberately start in light mode.
-// Designers asked for the light palette to be the first impression regardless of OS preference so the
-// brand feels consistent on every new visit.
-const resolveInitialTheme = (): Theme => {
-    if (supportsLocalStorage()) {
-        const stored = window.localStorage.getItem(STORAGE_KEY) as Theme | null;
-        if (stored === 'light' || stored === 'dark') {
-            return stored;
-        }
+const readPreference = (): Theme | null => {
+    try {
+        const stored = window.localStorage.getItem(STORAGE_KEY);
+        return stored === 'light' || stored === 'dark' ? stored : null;
+    } catch {
+        return null;
     }
-
-    return 'light';
 };
 
 export const ThemeProvider = ({ children }: PropsWithChildren): JSX.Element => {
-    const [theme, setThemeState] = useState<Theme>(() => resolveInitialTheme());
+    const [preference, setPreference] = useState<Theme | null>(readPreference);
+    // Start in light mode for new visitors, then follow system changes.
+    const [automaticTheme, setAutomaticTheme] = useState<Theme>('light');
+    const theme = preference ?? automaticTheme;
 
-    // Wrap setState so we can persist the preference and update the DOM attribute.
-    const applyTheme = useCallback((next: Theme) => {
-        setThemeState(next);
-
-        if (supportsLocalStorage()) {
+    const setTheme = useCallback((next: Theme) => {
+        setPreference(next);
+        try {
             window.localStorage.setItem(STORAGE_KEY, next);
-        }
-
-        if (typeof document !== 'undefined') {
-            document.documentElement.setAttribute('data-theme', next);
+        } catch {
+            // Keep the choice in memory when the browser blocks storage.
         }
     }, []);
 
-    // Ensure the attribute and storage value are in sync on mount.
     useEffect(() => {
-        applyTheme(theme);
-        // We intentionally only want to run this on mount.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+        document.documentElement.setAttribute('data-theme', theme);
+    }, [theme]);
 
-    // React to system preference changes when the user has not explicitly chosen a side.
     useEffect(() => {
-        if (typeof window === 'undefined' || !window.matchMedia) {
+        if (preference || !window.matchMedia) {
             return;
         }
-
         const media = window.matchMedia('(prefers-color-scheme: dark)');
         const listener = (event: MediaQueryListEvent) => {
-            if (
-                !supportsLocalStorage() ||
-                !window.localStorage.getItem(STORAGE_KEY)
-            ) {
-                applyTheme(event.matches ? 'dark' : 'light');
-            }
+            setAutomaticTheme(event.matches ? 'dark' : 'light');
         };
-
         media.addEventListener('change', listener);
         return () => media.removeEventListener('change', listener);
-    }, [applyTheme]);
+    }, [preference]);
 
     const toggleTheme = useCallback(() => {
-        setThemeState((currentTheme) => {
-            const nextTheme = currentTheme === 'light' ? 'dark' : 'light';
-
-            // Apply theme immediately
-            if (supportsLocalStorage()) {
-                window.localStorage.setItem(STORAGE_KEY, nextTheme);
-            }
-
-            if (typeof document !== 'undefined') {
-                document.documentElement.setAttribute('data-theme', nextTheme);
-            }
-
-            return nextTheme;
-        });
-    }, []);
+        setTheme(theme === 'light' ? 'dark' : 'light');
+    }, [setTheme, theme]);
 
     const value = useMemo<ThemeContextValue>(
         () => ({
             theme,
             toggleTheme,
-            setTheme: applyTheme,
+            setTheme,
         }),
-        [applyTheme, theme, toggleTheme]
+        [setTheme, theme, toggleTheme]
     );
 
     return (
